@@ -1,0 +1,693 @@
+
+name: HTC M8 UEFI V0.2.2
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:buster
+
+    steps:
+      - name: Install dependencies
+        run: |
+          printf '%s\n' \
+            'deb http://archive.debian.org/debian buster main' \
+            'deb http://archive.debian.org/debian-security buster/updates main' \
+            > /etc/apt/sources.list
+
+          apt-get -o Acquire::Check-Valid-Until=false update
+
+          apt-get install -y \
+            git \
+            ca-certificates \
+            gcc \
+            libc6-dev \
+            gcc-arm-none-eabi \
+            device-tree-compiler \
+            libfdt-dev \
+            make \
+            python3 \
+            python3-yaml
+
+      - name: Download LK2nd and Previous Workflows
+        run: |
+          git clone --depth 1 --branch 0.16.0 \
+            https://github.com/msm8916-mainline/lk2nd.git
+
+          git clone --depth 1 --branch main \
+            https://github.com/AsungLee/HTC-M8-UEFi.git \
+            previous
+
+      - name: Restore V0.1.2 and V0.2.0 Features
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import yaml
+          import subprocess
+
+          root = Path("previous/.github/workflows")
+
+          def restore(filename, prefixes, expected):
+              config = yaml.safe_load(
+                  (root / filename).read_text()
+              )
+
+              steps = config["jobs"]["build"]["steps"]
+
+              selected = [
+                  step for step in steps
+                  if step.get("name", "").startswith(prefixes)
+              ]
+
+              assert len(selected) == expected
+
+              for step in selected:
+                  print("Restoring:", step["name"], flush=True)
+
+                  subprocess.run(
+                      ["/bin/bash", "-e", "-c", step["run"]],
+                      check=True
+                  )
+
+          restore(
+              "m8-uefi-v012.yml",
+              (
+                  "Fix HTC M8 Device",
+                  "Fix HTC M8 GPIO",
+                  "Fix USB",
+                  "Build ARM32",
+                  "Integrate UEFI"
+              ),
+              5
+          )
+
+          restore(
+              "m8-uefi-v020.yml",
+              ("Add CPU Environment",),
+              1
+          )
+
+          print("All previous features restored")
+          PY
+
+      - name: Add MMU and Cache Analyzer V0.2.1
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("app/aboot/aboot.c")
+          s = p.read_text()
+
+          code = r'''
+
+          static unsigned int m8_read_ctr(void)
+          {
+              unsigned int value;
+
+              __asm__ volatile(
+                  "mrc p15, 0, %0, c0, c0, 1"
+                  : "=r"(value));
+
+              return value;
+          }
+
+          static unsigned int m8_read_clidr(void)
+          {
+              unsigned int value;
+
+              __asm__ volatile(
+                  "mrc p15, 1, %0, c0, c0, 1"
+                  : "=r"(value));
+
+              return value;
+          }
+
+          static unsigned int m8_read_mmfr0(void)
+          {
+              unsigned int value;
+
+              __asm__ volatile(
+                  "mrc p15, 0, %0, c0, c1, 4"
+                  : "=r"(value));
+
+              return value;
+          }
+
+          static unsigned int m8_read_sp(void)
+          {
+              unsigned int value;
+
+              __asm__ volatile(
+                  "mov %0, sp"
+                  : "=r"(value));
+
+              return value;
+          }
+
+          /*
+           * ARMv7 privileged read address translation.
+           * Use ATS1CPR and PAR rather than directly
+           * dereferencing physical page-table addresses.
+           */
+
+          static int m8_translate(
+              unsigned int va,
+              unsigned int *pa)
+          {
+              unsigned int par;
+              unsigned int cpsr = m8_read_cpsr();
+
+              if (m8_read_ttbcr() & (1U << 31))
+                  return 0;
+
+              if (!(m8_read_sctlr() & 1U)) {
+                  *pa = va;
+                  return 1;
+              }
+
+              __asm__ volatile(
+                  "cpsid if\n"
+                  "mcr p15, 0, %1, c7, c8, 0\n"
+                  "isb sy\n"
+                  "mrc p15, 0, %0, c7, c4, 0\n"
+                  "msr cpsr_c, %2\n"
+                  "isb sy\n"
+                  : "=&r"(par)
+                  : "r"(va), "r"(cpsr)
+                  : "memory", "cc"
+              );
+
+              if (par & 1U)
+                  return 0;
+
+              if (par & 2U)
+                  *pa = (par & 0xff000000U) |
+                        (va & 0x00ffffffU);
+              else
+                  *pa = (par & 0xfffff000U) |
+                        (va & 0x00000fffU);
+
+              return 1;
+          }
+
+          static int m8_report_mapping(
+              const char *name,
+              unsigned int va)
+          {
+              unsigned int pa = 0;
+              char buf[64];
+
+              if (!m8_translate(va, &pa)) {
+                  snprintf(buf, sizeof(buf),
+                      "%s: translation fault", name);
+
+                  fastboot_info(buf);
+                  return 0;
+              }
+
+              snprintf(buf, sizeof(buf),
+                  "%s VA=%08x PA=%08x",
+                  name, va, pa);
+
+              fastboot_info(buf);
+
+              return va == pa;
+          }
+
+          static int m8_identity_range(
+              unsigned int start,
+              unsigned int end)
+          {
+              unsigned int page;
+              unsigned int pa;
+
+              if (end <= start)
+                  return 0;
+
+              page = start & ~0xfffU;
+
+              while (page < end) {
+                  if (!m8_translate(page, &pa) ||
+                      page != pa)
+                      return 0;
+
+                  if (page > 0xffffefffU)
+                      return 0;
+
+                  page += 4096;
+              }
+
+              return 1;
+          }
+
+          static void cmd_oem_mmu_info(
+              const char *arg,
+              void *data,
+              unsigned sz)
+          {
+              unsigned int ttbr0 = m8_read_ttbr0();
+              unsigned int ttbcr = m8_read_ttbcr();
+              unsigned int n = ttbcr & 7U;
+              unsigned int alignment = 1U << (14 - n);
+
+              fastboot_info("HTC M8 MMU ANALYZER");
+              fastboot_info("Version: V0.2.2");
+
+              m8_print_register("SCTLR", m8_read_sctlr());
+              m8_print_register("TTBR0", ttbr0);
+              m8_print_register("TTBR1", m8_read_ttbr1());
+              m8_print_register("TTBCR", ttbcr);
+              m8_print_register("DACR", m8_read_dacr());
+              m8_print_register("MMFR0", m8_read_mmfr0());
+
+              if (ttbcr & (1U << 31)) {
+                  fastboot_fail("LPAE not supported by probe");
+                  return;
+              }
+
+              m8_print_register(
+                  "TTBR0 table base",
+                  ttbr0 & ~(alignment - 1U));
+
+              fastboot_info("Short-descriptor format");
+              fastboot_info("Hardware VA translation ready");
+
+              fastboot_okay("");
+          }
+
+          static void cmd_oem_map_check(
+              const char *arg,
+              void *data,
+              unsigned sz)
+          {
+              struct fbcon_config *fb = fbcon_display();
+
+              fastboot_info("HTC M8 ADDRESS MAPPING");
+
+              m8_report_mapping(
+                  "Code",
+                  (unsigned int)cmd_oem_map_check);
+
+              m8_report_mapping(
+                  "Vector",
+                  m8_read_vbar());
+
+              m8_report_mapping(
+                  "Current SP",
+                  m8_read_sp());
+
+              m8_report_mapping(
+                  "Private stack",
+                  (unsigned int)m8_private_stack);
+
+              m8_report_mapping(
+                  "Stack end",
+                  (unsigned int)m8_private_stack +
+                  sizeof(m8_private_stack) - 1U);
+
+              if (fb && fb->base) {
+                  m8_report_mapping(
+                      "Framebuffer",
+                      (unsigned int)fb->base);
+              }
+
+              fastboot_okay("");
+          }
+
+          static void cmd_oem_cache_info(
+              const char *arg,
+              void *data,
+              unsigned sz)
+          {
+              unsigned int ctr = m8_read_ctr();
+              unsigned int clidr = m8_read_clidr();
+              unsigned int sctlr = m8_read_sctlr();
+              char buf[64];
+
+              fastboot_info("HTC M8 CACHE ANALYZER");
+
+              m8_print_register("CTR", ctr);
+              m8_print_register("CLIDR", clidr);
+              m8_print_register("SCTLR", sctlr);
+
+              snprintf(buf, sizeof(buf),
+                  "I-cache min line: %u bytes",
+                  4U << (ctr & 15U));
+
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "D-cache min line: %u bytes",
+                  4U << ((ctr >> 16) & 15U));
+
+              fastboot_info(buf);
+
+              fastboot_info(
+                  sctlr & (1U << 2) ?
+                  "Data cache: ENABLED" :
+                  "Data cache: DISABLED");
+
+              fastboot_info(
+                  sctlr & (1U << 12) ?
+                  "Instruction cache: ENABLED" :
+                  "Instruction cache: DISABLED");
+
+              fastboot_okay("");
+          }
+
+          static void cmd_oem_identity_test(
+              const char *arg,
+              void *data,
+              unsigned sz)
+          {
+              struct fbcon_config *fb = fbcon_display();
+              unsigned int base;
+              unsigned int size;
+              int pass = 1;
+
+              fastboot_info("HTC M8 IDENTITY MAPPING");
+
+              pass &= m8_report_mapping(
+                  "Code",
+                  (unsigned int)cmd_oem_identity_test);
+
+              pass &= m8_report_mapping(
+                  "Vector",
+                  m8_read_vbar());
+
+              pass &= m8_report_mapping(
+                  "Current SP",
+                  m8_read_sp());
+
+              base = (unsigned int)m8_private_stack;
+
+              pass &= m8_identity_range(
+                  base,
+                  base + sizeof(m8_private_stack));
+
+              if (fb && fb->base) {
+                  base = (unsigned int)fb->base;
+
+                  size = fb->stride *
+                         fb->height *
+                         (fb->bpp / 8);
+
+                  if (size == 4147200U &&
+                      base <= 0xffffffffU - size) {
+
+                      if (m8_identity_range(
+                              base, base + size))
+                          fastboot_info(
+                              "Framebuffer identity: PASS");
+                      else
+                          fastboot_info(
+                              "Framebuffer identity: NO");
+                  }
+              }
+
+              if (!pass) {
+                  fastboot_fail(
+                      "Required identity mapping failed");
+                  return;
+              }
+
+              fastboot_info("Core identity checks: PASS");
+              fastboot_okay("");
+          }
+
+          '''
+
+          marker = "void aboot_fastboot_register_commands(void)"
+
+          assert marker in s
+
+          s = s.replace(
+              marker,
+              code + "\n" + marker,
+              1
+          )
+
+          marker = '{"boot", cmd_boot},'
+
+          assert marker in s
+
+          s = s.replace(
+              marker,
+              marker +
+              '\n{"oem mmu-info", cmd_oem_mmu_info},' +
+              '\n{"oem map-check", cmd_oem_map_check},' +
+              '\n{"oem cache-info", cmd_oem_cache_info},' +
+              '\n{"oem identity-test", cmd_oem_identity_test},',
+              1
+          )
+
+          p.write_text(s)
+
+          print("V0.2.1 MMU analyzer installed")
+          PY
+
+      - name: Add MMU-off Prototype V0.2.2
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("app/aboot/aboot.c")
+          s = p.read_text()
+
+          code = r'''
+
+          extern unsigned int m8_mmu_off_probe(void);
+          extern unsigned char m8_mmu_off_probe_end[];
+
+          /*
+           * Register-only MMU transition.
+           *
+           * No memory access or stack access while
+           * address translation is disabled.
+           *
+           * Cache state is preserved. This probe
+           * does not perform a complete OS handoff.
+           */
+
+          __asm__(
+              ".pushsection .text.m8mmu,\"ax\",%progbits\n"
+              ".arm\n"
+              ".balign 64\n"
+
+              ".global m8_mmu_off_probe\n"
+              ".type m8_mmu_off_probe,%function\n"
+
+              "m8_mmu_off_probe:\n"
+
+              "mrs r3, cpsr\n"
+              "cpsid if\n"
+
+              "mrc p15, 0, r1, c1, c0, 0\n"
+
+              "bic r2, r1, #1\n"
+
+              "dsb sy\n"
+              "isb sy\n"
+
+              "mcr p15, 0, r2, c1, c0, 0\n"
+              "isb sy\n"
+
+              "mrc p15, 0, r0, c1, c0, 0\n"
+              "and r0, r0, #1\n"
+
+              "dsb sy\n"
+
+              "mcr p15, 0, r1, c1, c0, 0\n"
+              "isb sy\n"
+
+              "cmp r0, #0\n"
+              "bne 1f\n"
+
+              "movw r0, #0x0222\n"
+              "movt r0, #0x4d38\n"
+              "b 2f\n"
+
+              "1:\n"
+              "mvn r0, #0\n"
+
+              "2:\n"
+              "msr cpsr_c, r3\n"
+              "isb sy\n"
+              "bx lr\n"
+
+              ".global m8_mmu_off_probe_end\n"
+              "m8_mmu_off_probe_end:\n"
+
+              ".size m8_mmu_off_probe, "
+              ".-m8_mmu_off_probe\n"
+
+              ".popsection\n"
+          );
+
+          static void cmd_oem_mmu_off_test(
+              const char *arg,
+              void *data,
+              unsigned sz)
+          {
+              unsigned int start;
+              unsigned int end;
+              unsigned int before;
+              unsigned int after;
+              unsigned int result;
+              unsigned int cpsr_before;
+              unsigned int cpsr_after;
+              unsigned int sp;
+
+              fastboot_info("HTC M8 MMU-OFF PROBE");
+              fastboot_info("Version: V0.2.2");
+
+              /*
+               * Explicit confirmation required.
+               */
+
+              if (!arg ||
+                  strcmp(arg, " CONFIRM") != 0) {
+                  fastboot_fail(
+                      "Use mmu-off-test CONFIRM");
+                  return;
+              }
+
+              before = m8_read_sctlr();
+
+              if (!(before & 1U)) {
+                  fastboot_fail("MMU already disabled");
+                  return;
+              }
+
+              if (m8_read_ttbcr() != 0) {
+                  fastboot_fail("Unexpected TTBCR");
+                  return;
+              }
+
+              cpsr_before = m8_read_cpsr();
+
+              if ((cpsr_before & 31U) != 0x13U) {
+                  fastboot_fail("Expected SVC mode");
+                  return;
+              }
+
+              start = (unsigned int)m8_mmu_off_probe;
+              end = (unsigned int)m8_mmu_off_probe_end;
+
+              m8_print_register("Probe start", start);
+              m8_print_register("Probe end", end);
+
+              if (!m8_identity_range(start, end)) {
+                  fastboot_fail("Probe not identity mapped");
+                  return;
+              }
+
+              sp = m8_read_sp();
+
+              if (!m8_report_mapping("Current SP", sp) ||
+                  !m8_report_mapping(
+                      "Vector", m8_read_vbar())) {
+                  fastboot_fail("Identity check failed");
+                  return;
+              }
+
+              fastboot_info("Probe mapping: PASS");
+              fastboot_info("Entering MMU-off probe");
+
+              result = m8_mmu_off_probe();
+
+              after = m8_read_sctlr();
+              cpsr_after = m8_read_cpsr();
+
+              m8_print_register("SCTLR before", before);
+              m8_print_register("SCTLR after", after);
+              m8_print_register("Return value", result);
+
+              if (result != 0x4d380222U ||
+                  before != after ||
+                  ((cpsr_before ^ cpsr_after) & 0x1ffU)) {
+
+                  fastboot_fail("MMU probe verification failed");
+                  return;
+              }
+
+              fastboot_info("MMU disable readback: PASS");
+              fastboot_info("MMU restoration: PASS");
+              fastboot_info("Interrupt restoration: PASS");
+              fastboot_info("Return to LK2nd: PASS");
+
+              fastboot_okay("");
+          }
+
+          '''
+
+          marker = "void aboot_fastboot_register_commands(void)"
+
+          assert marker in s
+
+          s = s.replace(
+              marker,
+              code + "\n" + marker,
+              1
+          )
+
+          marker = '{"boot", cmd_boot},'
+
+          assert marker in s
+
+          s = s.replace(
+              marker,
+              marker +
+              '\n{"oem mmu-off-test", cmd_oem_mmu_off_test},',
+              1
+          )
+
+          s = s.replace(
+              'fastboot_info("Version: V0.2.0");',
+              'fastboot_info("Version: V0.2.2");'
+          )
+
+          p.write_text(s)
+
+          print("V0.2.2 MMU-off prototype installed")
+          PY
+
+      - name: Compile HTC M8 UEFI V0.2.2
+        run: |
+          cd lk2nd
+
+          make -j4 \
+            TOOLCHAIN_PREFIX=arm-none-eabi- \
+            lk2nd-msm8974
+
+      - name: Verify Boot Image
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+
+          p = Path("build-lk2nd-msm8974/lk2nd.img")
+          data = p.read_bytes()
+
+          assert data[:8] == b"ANDROID!"
+
+          print("Boot image verified")
+          print("Version: V0.2.2")
+          print("Image size:", len(data), "bytes")
+          print("SHA256:", hashlib.sha256(data).hexdigest())
+          PY
+
+      - name: Upload HTC M8 UEFI Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: HTC-M8-UEFI-V0.2.2
+          path: lk2nd/build-lk2nd-msm8974/lk2nd.img
+          if-no-files-found: error
