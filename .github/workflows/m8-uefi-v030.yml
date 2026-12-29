@@ -1,0 +1,210 @@
+
+name: HTC M8 UEFI V0.3.0
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:buster
+
+    steps:
+      - name: Install EDK2 Dependencies
+        run: |
+          printf '%s\n' \
+            'deb http://archive.debian.org/debian buster main' \
+            'deb http://archive.debian.org/debian-security buster/updates main' \
+            > /etc/apt/sources.list
+
+          apt-get -o Acquire::Check-Valid-Until=false update
+
+          apt-get install -y \
+            git \
+            ca-certificates \
+            build-essential \
+            gcc \
+            g++ \
+            gcc-arm-none-eabi \
+            binutils-arm-none-eabi \
+            uuid-dev \
+            nasm \
+            acpica-tools \
+            device-tree-compiler \
+            libfdt-dev \
+            python3 \
+            python3-yaml \
+            python3-distutils
+
+      - name: Download EDK2 ARM32 Source
+        run: |
+          git clone \
+            --depth 1 \
+            --branch edk2-stable202002 \
+            https://github.com/tianocore/edk2.git
+
+          cd edk2
+
+          git submodule update \
+            --init \
+            --recursive \
+            --depth 1
+
+          git rev-parse HEAD
+
+      - name: Verify ARM32 Toolchain
+        run: |
+          arm-none-eabi-gcc --version
+          arm-none-eabi-ld --version
+          python3 --version
+
+          test -d edk2/ArmPkg
+          test -d edk2/ArmPlatformPkg
+          test -d edk2/MdePkg
+          test -d edk2/MdeModulePkg
+
+      - name: Build EDK2 BaseTools
+        run: |
+          cd edk2
+
+          export PYTHON_COMMAND=python3
+
+          make -C BaseTools -j4
+
+      - name: Configure EDK2 ARM32 Environment
+        run: |
+          cd edk2
+
+          export PYTHON_COMMAND=python3
+
+          . edksetup.sh
+
+          export GCC5_ARM_PREFIX=arm-none-eabi-
+
+          echo "WORKSPACE=$WORKSPACE"
+          echo "GCC5_ARM_PREFIX=$GCC5_ARM_PREFIX"
+
+          grep -n 'GCC5_ARM' Conf/tools_def.txt | head -30
+
+      - name: Find ARM32 Reference Platforms
+        run: |
+          cd edk2
+
+          find ArmVirtPkg ArmPlatformPkg \
+            -name '*.dsc' -print
+
+          test -f ArmVirtPkg/ArmVirtQemu.dsc
+
+      - name: Build ARM32 EDK2 Reference Firmware
+        run: |
+          cd edk2
+
+          export PYTHON_COMMAND=python3
+
+          . edksetup.sh
+
+          export GCC5_ARM_PREFIX=arm-none-eabi-
+
+          build \
+            -a ARM \
+            -t GCC5 \
+            -b DEBUG \
+            -p ArmVirtPkg/ArmVirtQemu.dsc \
+            -n 4
+
+      - name: Create HTC M8 Platform Context
+        run: |
+          mkdir -p M8-UEFI/Include
+          mkdir -p M8-UEFI/Documentation
+
+          cat > M8-UEFI/Include/M8Context.h <<'EOF'
+          #ifndef M8_CONTEXT_H
+          #define M8_CONTEXT_H
+
+          #include <stdint.h>
+
+          #define M8_CONTEXT_MAGIC 0x4D385546U
+          #define M8_CONTEXT_VERSION 0x00000300U
+
+          typedef struct {
+              uint32_t Magic;
+              uint32_t Version;
+
+              uint32_t FramebufferBase;
+              uint32_t FramebufferSize;
+
+              uint32_t Width;
+              uint32_t Height;
+              uint32_t StrideBytes;
+              uint32_t BitsPerPixel;
+
+              uint32_t OriginalSctlr;
+              uint32_t OriginalCpsr;
+
+              uint32_t MemoryMapAddress;
+              uint32_t MemoryMapEntries;
+
+          } M8_BOOT_CONTEXT;
+
+          #endif
+          EOF
+
+          cat > M8-UEFI/Documentation/Platform.txt <<'EOF'
+          HTC One M8 UEFI Project
+          Version: V0.3.0
+
+          SoC: Qualcomm MSM8974AC
+          Architecture: ARMv7-A
+          CPU: Qualcomm Krait
+
+          Verified LK2nd framebuffer:
+          Base: 0x10A44000
+          Width: 1080
+          Height: 1920
+          Stride: 2160 bytes
+          Format: RGB565
+          Size: 4147200 bytes
+
+          Verified CPU environment:
+          SVC mode
+          ARM short-descriptor translation
+          MMU disable and restoration tested
+          Private stack tested
+
+          Important:
+          Reference firmware targets QEMU.
+          It is not HTC M8 firmware.
+          Do not flash or boot the reference FD on HTC M8.
+          EOF
+
+      - name: Collect EDK2 Build Outputs
+        run: |
+          mkdir -p output/ReferenceFirmware
+          mkdir -p output/Platform
+
+          find edk2/Build \
+            -type f \
+            \( \
+              -name '*.fd' -o \
+              -name '*.fv' -o \
+              -name 'DxeCore.efi' -o \
+              -name 'DxeIpl.efi' -o \
+              -name 'PeiCore.efi' \
+            \) \
+            -exec cp --parents '{}' \
+              output/ReferenceFirmware/ \;
+
+          cp -r M8-UEFI/. output/Platform/
+
+          find output -type f -print
+
+          find output -type f \
+            -exec sha256sum '{}' \; \
+            > output/SHA256SUMS.txt
+
+      - name: Upload V0.3.0 EDK2 Development Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: HTC-M8-UEFI-V0.3.0-EDK2
+          path: output/
+          if-no-files-found: error
