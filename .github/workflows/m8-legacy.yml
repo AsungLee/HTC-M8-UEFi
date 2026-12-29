@@ -1,4 +1,4 @@
-name: HTC M8 Legacy V0.0.1
+name: HTC M8 Legacy V0.0.2
 
 on:
   workflow_dispatch:
