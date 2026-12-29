@@ -1,0 +1,2225 @@
+name: HTC M8 UEFI V1.0.0-dev
+'on':
+  workflow_dispatch: {}
+  push:
+    paths:
+    - .github/workflows/m8-uefi-v100.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:buster
+    timeout-minutes: 45
+    steps:
+    - name: Install EDK2 Dependencies
+      run: |
+        printf '%s\n' \
+          'deb http://archive.debian.org/debian buster main' \
+          'deb http://archive.debian.org/debian-security buster/updates main' \
+          > /etc/apt/sources.list
+
+        apt-get -o Acquire::Check-Valid-Until=false update
+
+        apt-get install -y \
+          git \
+          ca-certificates \
+          build-essential \
+          gcc \
+          g++ \
+          gcc-arm-none-eabi \
+          binutils-arm-none-eabi \
+          uuid-dev \
+          nasm \
+          acpica-tools \
+          device-tree-compiler \
+          libfdt-dev \
+          python3 \
+          python3-yaml \
+          python3-distutils
+    - name: Download EDK2 ARM32 Source
+      run: |
+        git clone \
+          --depth 1 \
+          --branch edk2-stable202002 \
+          https://github.com/tianocore/edk2.git
+
+        cd edk2
+
+        git submodule update --init --depth 1 \
+          ArmPkg/Library/ArmSoftFloatLib/berkeley-softfloat-3 \
+          CryptoPkg/Library/OpensslLib/openssl
+
+        git rev-parse HEAD
+        git submodule status
+
+        echo "Cmocka unit test dependency skipped"
+
+        test "$(git rev-parse HEAD)" = 4c0f6e349d32cf27a7104ddd3e729d6ebc88ea70
+    - name: Verify ARM32 Toolchain
+      run: |
+        arm-none-eabi-gcc --version
+        arm-none-eabi-ld --version
+        python3 --version
+
+        test -d edk2/ArmPkg
+        test -d edk2/ArmPlatformPkg
+        test -d edk2/MdePkg
+        test -d edk2/MdeModulePkg
+    - name: Build EDK2 BaseTools
+      run: |
+        cd edk2
+
+        export PYTHON_COMMAND=python3
+
+        make -C BaseTools -j4
+    - name: Create native HTC M8 EDK2 platform
+      shell: bash
+      run: |
+        mkdir -p edk2/M8Pkg/{Sec,Gop,Include,HobPointer}
+        cat > edk2/M8Pkg/Gop/Gop.c <<'M8_SOURCE_EOF'
+        #include <Uefi.h>
+        #include <Library/DevicePathLib.h>
+        #include <Protocol/GraphicsOutput.h>
+        #include <Library/BaseLib.h>
+        #include <Library/BaseMemoryLib.h>
+        #include <Library/MemoryAllocationLib.h>
+        #include <Library/UefiBootServicesTableLib.h>
+        #include "../Include/M8.h"
+
+        STATIC EFI_GRAPHICS_OUTPUT_MODE_INFORMATION mInfo = {
+          0, M8_WIDTH, M8_HEIGHT, PixelBltOnly, {0,0,0,0}, M8_WIDTH
+        };
+        STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE mMode = {1, 0, &mInfo, sizeof(mInfo), 0, 0};
+        STATIC volatile UINT16 *CONST mFb = (volatile UINT16 *)(UINTN)M8_FB;
+        STATIC UINT16 Pack (EFI_GRAPHICS_OUTPUT_BLT_PIXEL P) {
+          return (UINT16)(((P.Red & 0xf8) << 8) | ((P.Green & 0xfc) << 3) | (P.Blue >> 3));
+        }
+        STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL Unpack (UINT16 V) {
+          EFI_GRAPHICS_OUTPUT_BLT_PIXEL P;
+          P.Red = (UINT8)(((V >> 11) * 255) / 31);
+          P.Green = (UINT8)((((V >> 5) & 63) * 255) / 63);
+          P.Blue = (UINT8)(((V & 31) * 255) / 31);
+          P.Reserved = 0; return P;
+        }
+        STATIC BOOLEAN Fits (UINTN X, UINTN Y, UINTN W, UINTN H) {
+          return X < M8_WIDTH && Y < M8_HEIGHT && W <= M8_WIDTH-X && H <= M8_HEIGHT-Y;
+        }
+        STATIC EFI_STATUS EFIAPI Query (EFI_GRAPHICS_OUTPUT_PROTOCOL *This, UINT32 Mode,
+          UINTN *Size, EFI_GRAPHICS_OUTPUT_MODE_INFORMATION **Info) {
+          if (!Size || !Info || Mode != 0) return EFI_INVALID_PARAMETER;
+          *Info = AllocateCopyPool (sizeof(mInfo), &mInfo);
+          if (!*Info) return EFI_OUT_OF_RESOURCES;
+          *Size = sizeof(mInfo); return EFI_SUCCESS;
+        }
+        STATIC EFI_STATUS EFIAPI Set (EFI_GRAPHICS_OUTPUT_PROTOCOL *This, UINT32 Mode) {
+          UINTN I;
+          if (Mode != 0) return EFI_UNSUPPORTED;
+          for (I=0; I<M8_WIDTH*M8_HEIGHT; ++I) mFb[I]=0;
+          __asm__ volatile ("dsb sy" ::: "memory");
+          return EFI_SUCCESS;
+        }
+        STATIC EFI_STATUS EFIAPI Blt (EFI_GRAPHICS_OUTPUT_PROTOCOL *This,
+          EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buffer, EFI_GRAPHICS_OUTPUT_BLT_OPERATION Op,
+          UINTN SX, UINTN SY, UINTN DX, UINTN DY, UINTN W, UINTN H, UINTN Delta) {
+          UINTN X,Y,R,C, BX=0, BY=0, RowEnd;
+          EFI_GRAPHICS_OUTPUT_BLT_PIXEL *P;
+          if (Op >= EfiGraphicsOutputBltOperationMax || !W || !H) return EFI_INVALID_PARAMETER;
+          if (Op != EfiBltBufferToVideo && Op != EfiBltVideoFill && !Fits(SX,SY,W,H))
+            return EFI_INVALID_PARAMETER;
+          if (Op != EfiBltVideoToBltBuffer && !Fits(DX,DY,W,H)) return EFI_INVALID_PARAMETER;
+          if (Op != EfiBltVideoToVideo && !Buffer) return EFI_INVALID_PARAMETER;
+          if (Op == EfiBltBufferToVideo || Op == EfiBltVideoToBltBuffer) {
+            BX = Op == EfiBltBufferToVideo ? SX : DX;
+            BY = Op == EfiBltBufferToVideo ? SY : DY;
+            if (!Delta) { if (BX || BY) return EFI_INVALID_PARAMETER; Delta=W*sizeof(*Buffer); }
+            if (BX > MAX_UINTN-W || (BX+W)>MAX_UINTN/sizeof(*Buffer)) return EFI_INVALID_PARAMETER;
+            RowEnd=(BX+W)*sizeof(*Buffer);
+            if (Delta < RowEnd || BY > MAX_UINTN-(H-1) ||
+                BY+H-1 > (MAX_UINTN-RowEnd)/Delta) return EFI_INVALID_PARAMETER;
+            if ((UINTN)Buffer > MAX_UINTN-((BY+H-1)*Delta+RowEnd)) return EFI_INVALID_PARAMETER;
+          }
+          for (Y=0;Y<H;++Y) {
+            R = (Op == EfiBltVideoToVideo && DY>SY) ? H-1-Y : Y;
+            for (X=0;X<W;++X) {
+              C = (Op == EfiBltVideoToVideo && DY==SY && DX>SX) ? W-1-X : X;
+              switch (Op) {
+              case EfiBltVideoFill: mFb[(DY+R)*M8_WIDTH+DX+C]=Pack(*Buffer); break;
+              case EfiBltBufferToVideo:
+                P=(EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)((UINT8 *)Buffer+(BY+R)*Delta)+BX+C;
+                mFb[(DY+R)*M8_WIDTH+DX+C]=Pack(*P); break;
+              case EfiBltVideoToBltBuffer:
+                P=(EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)((UINT8 *)Buffer+(BY+R)*Delta)+BX+C;
+                *P=Unpack(mFb[(SY+R)*M8_WIDTH+SX+C]); break;
+              case EfiBltVideoToVideo:
+                mFb[(DY+R)*M8_WIDTH+DX+C]=mFb[(SY+R)*M8_WIDTH+SX+C]; break;
+              default: return EFI_INVALID_PARAMETER;
+              }
+            }
+          }
+          __asm__ volatile ("dsb sy" ::: "memory");
+          return EFI_SUCCESS;
+        }
+        STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL mGop = {Query, Set, Blt, &mMode};
+        STATIC VOID Band (UINTN N, UINT16 Color) {
+          UINTN I;
+          for (I=N*80*M8_WIDTH; I<(N+1)*80*M8_WIDTH; ++I) mFb[I]=Color;
+          __asm__ volatile ("dsb sy" ::: "memory");
+        }
+        EFI_STATUS EFIAPI M8GopEntry (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
+          EFI_HANDLE Handle=NULL;
+          EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop=NULL;
+          EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *Info=NULL;
+          EFI_GRAPHICS_OUTPUT_BLT_PIXEL Green={0,255,0,0}, Got={0,0,0,0};
+          UINTN Size;
+          EFI_STATUS S;
+          Band(3,0xffe0);
+          S=gBS->InstallMultipleProtocolInterfaces(&Handle,&gEfiGraphicsOutputProtocolGuid,&mGop,NULL);
+          if (EFI_ERROR(S)) goto Fail;
+          S=gBS->LocateProtocol(&gEfiGraphicsOutputProtocolGuid,NULL,(VOID **)&Gop);
+          if (EFI_ERROR(S) || Gop!=&mGop) goto Fail;
+          S=Gop->QueryMode(Gop,0,&Size,&Info);
+          if (EFI_ERROR(S) || !Info || Info->HorizontalResolution!=M8_WIDTH ||
+              Info->VerticalResolution!=M8_HEIGHT) goto Fail;
+          FreePool(Info);
+          S=Gop->Blt(Gop,&Green,EfiBltVideoFill,0,0,0,320,1,1,0);
+          if (EFI_ERROR(S)) goto Fail;
+          S=Gop->Blt(Gop,&Got,EfiBltVideoToBltBuffer,0,320,0,0,1,1,0);
+          if (EFI_ERROR(S) || Got.Green!=255 || Got.Red || Got.Blue) goto Fail;
+          Band(4,0x07e0);
+          {
+            volatile UINT32 *Meta=(volatile UINT32 *)(UINTN)0x14200000;
+            EFI_HANDLE Child=NULL;
+            EFI_DEVICE_PATH_PROTOCOL *Path;
+            UINT32 Crc=0;
+            UINTN I;
+            VOID *Buf=(VOID *)(UINTN)0x14201000;
+            if(Meta[0]!=0x4d385344 || Meta[1]<256 || Meta[1]>0x1ff000)goto Fail;
+            Crc=~0U;
+            for(I=0;I<Meta[1];I++){UINTN J; Crc^=((UINT8 *)Buf)[I]; for(J=0;J<8;J++)Crc=(Crc>>1)^(0xedb88320U&(0U-(Crc&1U)));}
+            if((~Crc)!=Meta[2])goto Fail;
+            Path=FileDevicePath(NULL,L"\\EFI\\BOOT\\BOOTARM.EFI");
+            if(!Path)goto Fail;
+            Band(5,0xf81f);
+            S=gBS->LoadImage(FALSE,ImageHandle,Path,Buf,Meta[1],&Child);
+            if(!EFI_ERROR(S)){
+              Band(6,0x07ff);
+              S=gBS->StartImage(Child,NULL,NULL);
+            }
+            Band(7,EFI_ERROR(S)?0xf800:0x07e0);
+            for(I=0;I<32;I++){
+              UINTN X,Y;
+              for(Y=660;Y<725;Y++)for(X=28+I*32;X<56+I*32;X++)
+                mFb[Y*M8_WIDTH+X]=(S & (1U<<(31-I)))?0xffff:0x4208;
+            }
+            __asm__ volatile ("dsb sy" ::: "memory");
+          }
+
+          CpuDeadLoop();
+        Fail:
+          Band(4,0xf800); CpuDeadLoop();
+          return EFI_DEVICE_ERROR;
+        }
+        M8_SOURCE_EOF
+        cat > edk2/M8Pkg/Gop/M8Gop.inf <<'M8_SOURCE_EOF'
+        [Defines]
+          INF_VERSION = 0x00010005
+          BASE_NAME = M8Gop
+          FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa03
+          MODULE_TYPE = DXE_DRIVER
+          VERSION_STRING = 1.0.0
+          ENTRY_POINT = M8GopEntry
+        [Sources]
+          Gop.c
+        [Packages]
+          MdePkg/MdePkg.dec
+        [LibraryClasses]
+          DevicePathLib
+          BaseLib
+          BaseMemoryLib
+          MemoryAllocationLib
+          UefiBootServicesTableLib
+          UefiDriverEntryPoint
+        [Protocols]
+          gEfiGraphicsOutputProtocolGuid
+        [Depex]
+          TRUE
+        M8_SOURCE_EOF
+        cat > edk2/M8Pkg/HobPointer/HobPointer.c <<'M8_SOURCE_EOF'
+        #include <PiPei.h>
+        #include <Library/PrePiHobListPointerLib.h>
+        STATIC VOID *mHob;
+        VOID *EFIAPI PrePeiGetHobList (VOID) { return mHob; }
+        EFI_STATUS EFIAPI PrePeiSetHobList (IN VOID *HobList) {
+          mHob = HobList; return EFI_SUCCESS;
+        }
+        M8_SOURCE_EOF
+        cat > edk2/M8Pkg/HobPointer/HobPointer.inf <<'M8_SOURCE_EOF'
+        [Defines]
+          INF_VERSION = 0x00010005
+          BASE_NAME = M8HobPointer
+          FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa01
+          MODULE_TYPE = BASE
+          VERSION_STRING = 1.0.0
+          LIBRARY_CLASS = PrePiHobListPointerLib
+        [Sources]
+          HobPointer.c
+        [Packages]
+          MdePkg/MdePkg.dec
+          EmbeddedPkg/EmbeddedPkg.dec
+        M8_SOURCE_EOF
+        cat > edk2/M8Pkg/Include/M8.h <<'M8_SOURCE_EOF'
+        #ifndef M8_H
+        #define M8_H
+        #define M8_FD 0x14000000
+        #define M8_FD_SIZE 0x00200000
+        #define M8_FV 0x14001000
+        #define M8_FV_SIZE 0x001ff000
+        #define M8_RAM 0x14400000
+        #define M8_TOP 0x18000000
+        #define M8_STACK 0x17ff0000
+        #define M8_FB 0x10a44000
+        #define M8_WIDTH 1080
+        #define M8_HEIGHT 1920
+        #define M8_FB_SIZE (M8_WIDTH * M8_HEIGHT * 2)
+        #define M8_FB_MAP_SIZE ((M8_FB_SIZE + 4095) & ~4095)
+        #endif
+        M8_SOURCE_EOF
+        cat > edk2/M8Pkg/M8.dsc <<'M8_SOURCE_EOF'
+        [Defines]
+          PLATFORM_NAME = HTC_M8_UEFI
+          PLATFORM_GUID = 35201062-7e8f-459e-9dca-32c62c08fa04
+          PLATFORM_VERSION = 1.0.0
+          DSC_SPECIFICATION = 0x00010005
+          OUTPUT_DIRECTORY = Build/M8
+          SUPPORTED_ARCHITECTURES = ARM
+          BUILD_TARGETS = DEBUG|RELEASE
+          SKUID_IDENTIFIER = DEFAULT
+          FLASH_DEFINITION = M8Pkg/M8.fdf
+
+        [LibraryClasses.common]
+          BaseLib|MdePkg/Library/BaseLib/BaseLib.inf
+          BaseMemoryLib|MdePkg/Library/BaseMemoryLib/BaseMemoryLib.inf
+          DebugLib|MdePkg/Library/BaseDebugLibNull/BaseDebugLibNull.inf
+          DebugPrintErrorLevelLib|MdePkg/Library/BaseDebugPrintErrorLevelLib/BaseDebugPrintErrorLevelLib.inf
+          PcdLib|MdePkg/Library/BasePcdLibNull/BasePcdLibNull.inf
+          PrintLib|MdePkg/Library/BasePrintLib/BasePrintLib.inf
+          SafeIntLib|MdePkg/Library/BaseSafeIntLib/BaseSafeIntLib.inf
+          IoLib|MdePkg/Library/BaseIoLibIntrinsic/BaseIoLibIntrinsicArmVirt.inf
+          OrderedCollectionLib|MdePkg/Library/BaseOrderedCollectionRedBlackTreeLib/BaseOrderedCollectionRedBlackTreeLib.inf
+          ArmLib|ArmPkg/Library/ArmLib/ArmBaseLib.inf
+          ArmMmuLib|ArmPkg/Library/ArmMmuLib/ArmMmuBaseLib.inf
+          CacheMaintenanceLib|ArmPkg/Library/ArmCacheMaintenanceLib/ArmCacheMaintenanceLib.inf
+          ArmSoftFloatLib|ArmPkg/Library/ArmSoftFloatLib/ArmSoftFloatLib.inf
+          NULL|ArmPkg/Library/CompilerIntrinsicsLib/CompilerIntrinsicsLib.inf
+          NULL|MdePkg/Library/BaseStackCheckLib/BaseStackCheckLib.inf
+          PeCoffLib|MdePkg/Library/BasePeCoffLib/BasePeCoffLib.inf
+          PeCoffGetEntryPointLib|MdePkg/Library/BasePeCoffGetEntryPointLib/BasePeCoffGetEntryPointLib.inf
+          PeCoffExtraActionLib|MdePkg/Library/BasePeCoffExtraActionLibNull/BasePeCoffExtraActionLibNull.inf
+          UefiDecompressLib|MdePkg/Library/BaseUefiDecompressLib/BaseUefiDecompressLib.inf
+          UefiLib|MdePkg/Library/UefiLib/UefiLib.inf
+          UefiRuntimeServicesTableLib|MdePkg/Library/UefiRuntimeServicesTableLib/UefiRuntimeServicesTableLib.inf
+          UefiBootServicesTableLib|MdePkg/Library/UefiBootServicesTableLib/UefiBootServicesTableLib.inf
+          DxeServicesTableLib|MdePkg/Library/DxeServicesTableLib/DxeServicesTableLib.inf
+          DxeServicesLib|MdePkg/Library/DxeServicesLib/DxeServicesLib.inf
+          DevicePathLib|MdePkg/Library/UefiDevicePathLib/UefiDevicePathLib.inf
+          UefiDriverEntryPoint|MdePkg/Library/UefiDriverEntryPoint/UefiDriverEntryPoint.inf
+          DxeCoreEntryPoint|MdePkg/Library/DxeCoreEntryPoint/DxeCoreEntryPoint.inf
+          DebugAgentLib|MdeModulePkg/Library/DebugAgentLibNull/DebugAgentLibNull.inf
+          DebugAgentTimerLib|EmbeddedPkg/Library/DebugAgentTimerLibNull/DebugAgentTimerLibNull.inf
+          PerformanceLib|MdePkg/Library/BasePerformanceLibNull/BasePerformanceLibNull.inf
+          SerialPortLib|MdePkg/Library/BaseSerialPortLibNull/BaseSerialPortLibNull.inf
+          TimerLib|ArmPkg/Library/ArmArchTimerLib/ArmArchTimerLib.inf
+          ArmGenericTimerCounterLib|ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.inf
+          ReportStatusCodeLib|MdePkg/Library/BaseReportStatusCodeLibNull/BaseReportStatusCodeLibNull.inf
+          CpuLib|MdePkg/Library/BaseCpuLib/BaseCpuLib.inf
+          SynchronizationLib|MdePkg/Library/BaseSynchronizationLib/BaseSynchronizationLib.inf
+          CpuExceptionHandlerLib|ArmPkg/Library/ArmExceptionLib/ArmExceptionLib.inf
+          DefaultExceptionHandlerLib|ArmPkg/Library/DefaultExceptionHandlerLib/DefaultExceptionHandlerLib.inf
+          ArmDisassemblerLib|ArmPkg/Library/ArmDisassemblerLib/ArmDisassemblerLib.inf
+          HobLib|ArmVirtPkg/Library/ArmVirtDxeHobLib/ArmVirtDxeHobLib.inf
+          MemoryAllocationLib|MdePkg/Library/UefiMemoryAllocationLib/UefiMemoryAllocationLib.inf
+          ExtractGuidedSectionLib|MdePkg/Library/DxeExtractGuidedSectionLib/DxeExtractGuidedSectionLib.inf
+
+        [LibraryClasses.common.SEC]
+          PrePiLib|EmbeddedPkg/Library/PrePiLib/PrePiLib.inf
+          HobLib|EmbeddedPkg/Library/PrePiHobLib/PrePiHobLib.inf
+          MemoryAllocationLib|EmbeddedPkg/Library/PrePiMemoryAllocationLib/PrePiMemoryAllocationLib.inf
+          PrePiHobListPointerLib|M8Pkg/HobPointer/HobPointer.inf
+          ExtractGuidedSectionLib|EmbeddedPkg/Library/PrePiExtractGuidedSectionLib/PrePiExtractGuidedSectionLib.inf
+
+        [LibraryClasses.common.DXE_CORE]
+          HobLib|MdePkg/Library/DxeCoreHobLib/DxeCoreHobLib.inf
+          MemoryAllocationLib|MdeModulePkg/Library/DxeCoreMemoryAllocationLib/DxeCoreMemoryAllocationLib.inf
+
+        [PcdsFixedAtBuild]
+          gArmTokenSpaceGuid.PcdArmArchTimerFreqInHz|19200000
+          gEfiMdeModulePkgTokenSpaceGuid.PcdImageProtectionPolicy|0
+          gEfiMdeModulePkgTokenSpaceGuid.PcdDxeNxMemoryProtectionPolicy|0
+          gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x20
+
+        [PcdsFeatureFlag]
+          gEmbeddedTokenSpaceGuid.PcdPrePiProduceMemoryTypeInformationHob|FALSE
+
+        [BuildOptions.common.EDKII.DXE_CORE,BuildOptions.common.EDKII.DXE_DRIVER]
+          GCC:*_*_*_DLINK_FLAGS = -z common-page-size=0x1000
+
+        [Components]
+          M8Pkg/Sec/M8Sec.inf
+          MdeModulePkg/Core/Dxe/DxeMain.inf
+          M8Pkg/Gop/M8Gop.inf
+        M8_SOURCE_EOF
+        cat > edk2/M8Pkg/M8.fdf <<'M8_SOURCE_EOF'
+        [FD.M8_UEFI]
+        BaseAddress = 0x14000000
+        Size = 0x00200000
+        ErasePolarity = 1
+        BlockSize = 0x00001000
+        NumBlocks = 0x200
+
+        0x00000000|0x00001000
+        DATA = {
+          0xfe, 0x03, 0x00, 0xea,
+          0x4d, 0x38, 0x55, 0x45, 0x46, 0x49, 0x31, 0x30
+        }
+
+        0x00001000|0x001ff000
+        FV = M8MAIN
+
+        [FV.M8MAIN]
+        FvAlignment = 16
+        ERASE_POLARITY = 1
+        MEMORY_MAPPED = TRUE
+        STICKY_WRITE = TRUE
+        LOCK_CAP = TRUE
+        LOCK_STATUS = TRUE
+        WRITE_DISABLED_CAP = TRUE
+        WRITE_ENABLED_CAP = TRUE
+        WRITE_STATUS = TRUE
+        WRITE_LOCK_CAP = TRUE
+        WRITE_LOCK_STATUS = TRUE
+        READ_DISABLED_CAP = TRUE
+        READ_ENABLED_CAP = TRUE
+        READ_STATUS = TRUE
+        READ_LOCK_CAP = TRUE
+        READ_LOCK_STATUS = TRUE
+          INF M8Pkg/Sec/M8Sec.inf
+          INF MdeModulePkg/Core/Dxe/DxeMain.inf
+          INF M8Pkg/Gop/M8Gop.inf
+
+        !include ArmVirtPkg/ArmVirtRules.fdf.inc
+        M8_SOURCE_EOF
+        cat > edk2/M8Pkg/Sec/Entry.S <<'M8_SOURCE_EOF'
+        #include <AsmMacroIoLib.h>
+        #include "../Include/M8.h"
+          .arm
+        ASM_FUNC(_ModuleEntryPoint)
+          cpsid aif
+          ldr sp, =M8_TOP
+          adr r0, M8Vectors
+          mcr p15, 0, r0, c12, c0, 0
+          isb
+          bl ASM_PFX(M8SecMain)
+        1: b 1b
+          .balign 32
+        M8Vectors:
+          b .
+          b .
+          b .
+          b .
+          b .
+          b .
+          b .
+          b .
+          .ltorg
+        M8_SOURCE_EOF
+        cat > edk2/M8Pkg/Sec/M8Sec.inf <<'M8_SOURCE_EOF'
+        [Defines]
+          INF_VERSION = 0x00010005
+          BASE_NAME = M8Sec
+          FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa02
+          MODULE_TYPE = SEC
+          VERSION_STRING = 1.0.0
+        [Sources]
+          Entry.S
+          Sec.c
+        [Packages]
+          MdePkg/MdePkg.dec
+          MdeModulePkg/MdeModulePkg.dec
+          EmbeddedPkg/EmbeddedPkg.dec
+          ArmPkg/ArmPkg.dec
+        [LibraryClasses]
+          BaseLib
+          HobLib
+          PrePiLib
+          PrePiHobListPointerLib
+          ArmMmuLib
+        M8_SOURCE_EOF
+        cat > edk2/M8Pkg/Sec/Sec.c <<'M8_SOURCE_EOF'
+        #include <PiPei.h>
+        #include <Library/BaseLib.h>
+        #include <Library/ArmMmuLib.h>
+        #include <Library/HobLib.h>
+        #include <Library/PrePiLib.h>
+        #include <Library/PrePiHobListPointerLib.h>
+        #include "../Include/M8.h"
+
+        VOID EFIAPI ProcessLibraryConstructorList (VOID);
+
+        STATIC VOID Mark (UINTN Band, UINT16 Color) {
+          volatile UINT16 *Fb = (volatile UINT16 *)(UINTN)M8_FB;
+          UINTN I;
+          for (I = Band * 80 * M8_WIDTH; I < (Band + 1) * 80 * M8_WIDTH; ++I)
+            Fb[I] = Color;
+          __asm__ volatile ("dsb sy" ::: "memory");
+        }
+        STATIC VOID Stop (VOID) { Mark (3, 0xf800); CpuDeadLoop (); }
+        VOID EFIAPI M8SecMain (VOID) {
+          EFI_STATUS Status;
+          VOID *Hob;
+          ARM_MEMORY_REGION_DESCRIPTOR Map[] = {
+            {M8_FD, M8_FD, M8_TOP - M8_FD, ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK},
+            {M8_FB, M8_FB, M8_FB_MAP_SIZE, ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED},
+            {0, 0, 0, 0}
+          };
+          EFI_RESOURCE_ATTRIBUTE_TYPE Attr = EFI_RESOURCE_ATTRIBUTE_PRESENT |
+            EFI_RESOURCE_ATTRIBUTE_INITIALIZED | EFI_RESOURCE_ATTRIBUTE_TESTED |
+            EFI_RESOURCE_ATTRIBUTE_UNCACHEABLE | EFI_RESOURCE_ATTRIBUTE_WRITE_COMBINEABLE |
+            EFI_RESOURCE_ATTRIBUTE_WRITE_THROUGH_CACHEABLE | EFI_RESOURCE_ATTRIBUTE_WRITE_BACK_CACHEABLE;
+          Mark (1, 0x001f);
+          Hob = HobConstructor ((VOID *)(UINTN)M8_RAM, M8_TOP - M8_RAM,
+                                 (VOID *)(UINTN)M8_RAM, (VOID *)(UINTN)M8_STACK);
+          if (EFI_ERROR (PrePeiSetHobList (Hob))) Stop ();
+          SetBootMode (BOOT_WITH_FULL_CONFIGURATION);
+          BuildResourceDescriptorHob (EFI_RESOURCE_SYSTEM_MEMORY, Attr, M8_FD, M8_TOP - M8_FD);
+          BuildMemoryAllocationHob (M8_FD, M8_RAM - M8_FD, EfiBootServicesData);
+          BuildResourceDescriptorHob (EFI_RESOURCE_MEMORY_MAPPED_IO,
+            EFI_RESOURCE_ATTRIBUTE_PRESENT | EFI_RESOURCE_ATTRIBUTE_INITIALIZED |
+            EFI_RESOURCE_ATTRIBUTE_UNCACHEABLE, M8_FB, M8_FB_MAP_SIZE);
+          BuildStackHob (M8_STACK, M8_TOP - M8_STACK);
+          BuildCpuHob (32, 16);
+          BuildFvHob (M8_FV, M8_FV_SIZE);
+          ProcessLibraryConstructorList ();
+          Status = ArmConfigureMmu (Map, NULL, NULL);
+          if (EFI_ERROR (Status)) Stop ();
+          Mark (2, 0x07ff);
+          Status = LoadDxeCoreFromFv (NULL, 0);
+          (VOID)Status;
+          Stop ();
+        }
+        M8_SOURCE_EOF
+    - name: Compile M8 ARM32 SEC DXE GOP
+      shell: bash
+      run: |
+        cd edk2
+        export PYTHON_COMMAND=python3
+        export GCC5_ARM_PREFIX=arm-none-eabi-
+        source edksetup.sh
+        build -a ARM -t GCC5 -b RELEASE -p M8Pkg/M8.dsc -n 4
+    - name: Validate M8 FD and calculate CRC32
+      shell: bash
+      run: |
+        mkdir -p output
+        cp edk2/Build/M8/RELEASE_GCC5/FV/M8_UEFI.fd output/M8_UEFI.fd
+        python3 - <<'M8PY'
+        from pathlib import Path
+        import struct, zlib, hashlib, uuid
+        p = Path('output/M8_UEFI.fd')
+        b = p.read_bytes()
+        assert len(b) == 0x200000, len(b)
+        assert b[:12] == bytes.fromhex('fe0300ea') + b'M8UEFI10'
+        assert b[0x1028:0x102c] == b'_FVH'
+        assert struct.unpack_from('<Q', b, 0x1020)[0] == 0x1ff000
+        op, = struct.unpack_from('<I', b, 0x1000)
+        assert op >> 24 in (0xea, 0xeb), 'FV entry is not A32 B/BL: %08x' % op
+        imm = op & 0xffffff
+        if imm & 0x800000: imm -= 0x1000000
+        dst = 0x1008 + imm * 4
+        assert 0x1000 < dst < len(b), 'SEC entry outside FV'
+        # Verify the GenFv reset vector reaches the actual SEC TE entry, not padding.
+        guid = uuid.UUID('35201062-7e8f-459e-9dca-32c62c08fa02').bytes_le
+        ffs = b.find(guid, 0x1000)
+        assert ffs >= 0 and b[ffs+18] == 3, 'SEC FFS missing'
+        end = ffs + int.from_bytes(b[ffs+20:ffs+23], 'little')
+        sec = ffs + 24
+        while sec + 4 < end:
+            n = int.from_bytes(b[sec:sec+3], 'little')
+            assert n >= 4 and sec+n <= end
+            if b[sec+3] == 0x12: break
+            sec = (sec+n+3) & ~3
+        else: raise AssertionError('SEC TE section missing')
+        te = sec+4
+        assert b[te:te+2] == b'VZ'
+        machine, = struct.unpack_from('<H', b, te+2)
+        assert machine in (0x1c0, 0x1c2, 0x1c4)
+        stripped, entry = struct.unpack_from('<HI', b, te+6)
+        assert dst == te + 40 - stripped + entry, (hex(dst), hex(te+40-stripped+entry))
+        assert te <= dst < sec+n
+        crc = zlib.crc32(b) & 0xffffffff
+        Path('fd_crc.txt').write_text('0x%08x' % crc)
+        print('FD entry offset:', hex(dst), 'CRC32:', hex(crc), 'SHA256:', hashlib.sha256(b).hexdigest())
+        M8PY
+        python3 - <<'M8PE'
+        from pathlib import Path
+        import struct
+        for name in ('DxeCore', 'M8Gop'):
+            p = Path('edk2/Build/M8/RELEASE_GCC5/ARM') / (name + '.efi')
+            b = p.read_bytes()
+            pe, = struct.unpack_from('<I', b, 0x3c)
+            assert b[pe:pe+4] == bytes([80,69,0,0])
+            machine, = struct.unpack_from('<H', b, pe+4)
+            assert machine in (0x1c0, 0x1c2, 0x1c4), hex(machine)
+            print(name, 'ARM PE machine:', hex(machine))
+        M8PE
+    - name: Download LK2nd 0.16.0
+      shell: bash
+      run: |
+        git clone --depth 1 --branch 0.16.0 https://github.com/msm8916-mainline/lk2nd.git
+    - name: Fix HTC M8 Device Matching
+      run: |
+        cd lk2nd
+
+        python3 - <<'PY'
+        from pathlib import Path
+
+        p = Path("lk2nd/lk2nd-device.c")
+        s = p.read_text()
+
+        old = "static int lk2nd_find_device_offset(const void *fdt)\n{\n\tint offset;"
+
+        new = old + """
+            offset = fdt_node_offset_by_compatible(
+                fdt, -1, "htc,m8");
+
+            if (offset >= 0)
+                return offset;
+        """
+
+        assert old in s, "Device patch target not found"
+
+        p.write_text(s.replace(old, new, 1))
+
+        print("HTC M8 device matching patch applied")
+        PY
+    - name: Fix HTC M8 GPIO Keys
+      run: |
+        cd lk2nd
+
+        python3 - <<'PY'
+        from pathlib import Path
+        import re
+
+        p = Path("lk2nd/target_keys_lk2nd.c")
+        s = p.read_text()
+
+        old = "udelay(10000);"
+
+        new = """
+            gpio_tlmm_config(
+                27, 0, GPIO_INPUT,
+                GPIO_PULL_UP, GPIO_2MA, GPIO_ENABLE);
+
+            gpio_tlmm_config(
+                28, 0, GPIO_INPUT,
+                GPIO_PULL_UP, GPIO_2MA, GPIO_ENABLE);
+
+            udelay(10000);
+        """
+
+        assert old in s, "GPIO init target not found"
+
+        s = s.replace(old, new, 1)
+
+        s, n = re.subn(
+            r'int\s+target_volume_up\s*\(\s*\)\s*\{[^}]*\}',
+            """int target_volume_up()
+        {
+            return gpio_status(28) == 0;
+        }""",
+            s,
+            count=1
+        )
+
+        assert n == 1, "Volume UP patch failed"
+
+        s, n = re.subn(
+            r'int\s+target_volume_down\s*\(\s*\)\s*\{[^}]*\}',
+            """int target_volume_down()
+        {
+            return gpio_status(27) == 0;
+        }""",
+            s,
+            count=1
+        )
+
+        assert n == 1, "Volume DOWN patch failed"
+
+        p.write_text(s)
+
+        print("HTC M8 GPIO patch applied")
+        PY
+    - name: Fix USB ChipIdea Controller
+      run: |
+        cd lk2nd
+
+        python3 - <<'PY'
+        from pathlib import Path
+
+        p = Path("target/msm8974/init.c")
+        s = p.read_text()
+
+        old = "const char * target_usb_controller()\n{"
+
+        new = old + '\n\treturn "ci";\n'
+
+        assert old in s, "USB controller patch target not found"
+
+        p.write_text(s.replace(old, new, 1))
+
+        print("ChipIdea USB controller enabled")
+        PY
+    - name: Build ARM32 Framebuffer Payload V0.1.2
+      run: |
+        cd lk2nd
+
+        mkdir -p m8-uefi
+
+        cat > m8-uefi/payload.S <<'ASM'
+        .syntax unified
+        .arch armv7-a
+        .arm
+        .section .text.payload,"ax",%progbits
+        .balign 4
+        .global m8_payload_entry
+        .type m8_payload_entry,%function
+
+        m8_payload_entry:
+            push {r4-r11, lr}
+
+            cmp r0, #0
+            beq payload_error
+
+            mov r4, r0
+
+            ldr r5, [r4, #0]
+            ldr r6, [r4, #4]
+            ldr r7, [r4, #8]
+            ldr r8, [r4, #12]
+
+            cmp r5, #0
+            beq payload_error
+
+            movw r0, #1080
+            cmp r6, r0
+            bne payload_error
+
+            movw r0, #1920
+            cmp r7, r0
+            bne payload_error
+
+            movw r0, #2160
+            cmp r8, r0
+            bne payload_error
+
+            ldr r0, [r4, #16]
+            cmp r0, #16
+            bne payload_error
+
+            ldr r0, [r4, #20]
+            cmp r0, #0
+            bne payload_error
+
+            mov r9, #0
+
+        row_loop:
+            cmp r9, #384
+            blo color_red
+
+            cmp r9, #768
+            blo color_green
+
+            cmp r9, #1152
+            blo color_blue
+
+            cmp r9, #1536
+            blo color_white
+
+            mov r10, #0
+            b draw_row
+
+        color_red:
+            movw r10, #0xF800
+            b draw_row
+
+        color_green:
+            movw r10, #0x07E0
+            b draw_row
+
+        color_blue:
+            movw r10, #0x001F
+            b draw_row
+
+        color_white:
+            movw r10, #0xFFFF
+
+        draw_row:
+            mla r11, r9, r8, r5
+            mov r0, r6
+
+        pixel_loop:
+            strh r10, [r11], #2
+            subs r0, r0, #1
+            bne pixel_loop
+
+            add r9, r9, #1
+            cmp r9, r7
+            blo row_loop
+
+            dsb sy
+
+            movw r1, #0x4938
+            movt r1, #0x5546
+            str r1, [r4, #24]
+
+            mul r3, r6, r7
+            str r3, [r4, #28]
+
+            movw r0, #0x0112
+            movt r0, #0x4D38
+
+            pop {r4-r11, pc}
+
+        payload_error:
+            mvn r0, #0
+            pop {r4-r11, pc}
+
+        .size m8_payload_entry, .-m8_payload_entry
+        ASM
+
+        arm-none-eabi-gcc \
+          -march=armv7-a \
+          -marm \
+          -ffreestanding \
+          -nostdlib \
+          -c m8-uefi/payload.S \
+          -o m8-uefi/payload.o
+
+        arm-none-eabi-objdump \
+          -d m8-uefi/payload.o
+
+        arm-none-eabi-objcopy \
+          -O binary \
+          -j .text.payload \
+          m8-uefi/payload.o \
+          m8-uefi/payload.bin
+
+        ls -lh m8-uefi/payload.bin
+    - name: Integrate UEFI Framebuffer Renderer V0.1.2
+      run: |
+        cd lk2nd
+
+        python3 - <<'PY'
+        from pathlib import Path
+        import struct
+
+        p = Path("app/aboot/aboot.c")
+        s = p.read_text()
+
+        payload = Path("m8-uefi/payload.bin").read_bytes()
+
+        assert len(payload) > 0
+        assert len(payload) % 4 == 0
+
+        words = struct.unpack(
+            "<" + "I" * (len(payload) // 4),
+            payload
+        )
+
+        asm = (
+            '__asm__(\n'
+            '    ".pushsection .text.m8payload,'
+            '\\"ax\\",%progbits\\n"\n'
+            '    ".arm\\n"\n'
+            '    ".balign 4\\n"\n'
+            '    ".global m8_payload_entry\\n"\n'
+            '    ".type m8_payload_entry,%function\\n"\n'
+            '    "m8_payload_entry:\\n"\n'
+        )
+
+        for word in words:
+            asm += '    ".word 0x%08x\\n"\n' % word
+
+        asm += (
+            '    ".size m8_payload_entry, '
+            '.-m8_payload_entry\\n"\n'
+            '    ".popsection\\n"\n'
+            ');\n'
+        )
+
+        code = r'''
+
+        struct m8_uefi_context {
+            unsigned int framebuffer;
+            unsigned int width;
+            unsigned int height;
+            unsigned int stride_bytes;
+            unsigned int bpp;
+            unsigned int format;
+            unsigned int payload_magic;
+            unsigned int pixel_count;
+        };
+
+        extern unsigned int m8_payload_entry(
+            struct m8_uefi_context *ctx);
+
+        static void cmd_oem_uefi_info(
+            const char *arg,
+            void *data,
+            unsigned sz)
+        {
+            struct fbcon_config *fb = fbcon_display();
+            char buf[64];
+
+            if (!fb) {
+                fastboot_fail("Framebuffer unavailable");
+                return;
+            }
+
+            fastboot_info("==========================");
+            fastboot_info("HTC M8 UEFI PROJECT");
+            fastboot_info("Version: V0.1.2");
+            fastboot_info("Architecture: ARM32");
+            fastboot_info("Platform: MSM8974");
+            fastboot_info("Renderer: RGB565");
+            fastboot_info("==========================");
+
+            snprintf(buf, sizeof(buf),
+                "FB base: %p", fb->base);
+            fastboot_info(buf);
+
+            snprintf(buf, sizeof(buf),
+                "Width: %u", fb->width);
+            fastboot_info(buf);
+
+            snprintf(buf, sizeof(buf),
+                "Height: %u", fb->height);
+            fastboot_info(buf);
+
+            snprintf(buf, sizeof(buf),
+                "Stride pixels: %u", fb->stride);
+            fastboot_info(buf);
+
+            snprintf(buf, sizeof(buf),
+                "Stride bytes: %u",
+                fb->stride * (fb->bpp / 8));
+            fastboot_info(buf);
+
+            snprintf(buf, sizeof(buf),
+                "BPP: %u", fb->bpp);
+            fastboot_info(buf);
+
+            snprintf(buf, sizeof(buf),
+                "Format: %u", fb->format);
+            fastboot_info(buf);
+
+            snprintf(buf, sizeof(buf),
+                "Framebuffer bytes: %u",
+                fb->stride * fb->height * (fb->bpp / 8));
+            fastboot_info(buf);
+
+            snprintf(buf, sizeof(buf),
+                "Refresh callback: %p",
+                (void *)fb->update_start);
+            fastboot_info(buf);
+
+            fastboot_info("==========================");
+            fastboot_okay("");
+        }
+
+        static void cmd_oem_boot_uefi(
+            const char *arg,
+            void *data,
+            unsigned sz)
+        {
+            struct fbcon_config *fb = fbcon_display();
+            struct m8_uefi_context ctx = {0};
+            unsigned int result;
+            char buf[64];
+
+            fastboot_info("==========================");
+            fastboot_info("HTC M8 ARM32 FRAMEBUFFER");
+            fastboot_info("Prototype V0.1.2");
+
+            if (!fb || !fb->base) {
+                fastboot_fail("Framebuffer unavailable");
+                return;
+            }
+
+            if (fb->bpp != 16 || fb->format != 0) {
+                fastboot_fail("Expected RGB565 framebuffer");
+                return;
+            }
+
+            if (fb->width != 1080 ||
+                fb->height != 1920 ||
+                fb->stride != 1080) {
+                fastboot_fail("Unexpected framebuffer geometry");
+                return;
+            }
+
+            ctx.framebuffer = (unsigned int)fb->base;
+            ctx.width = fb->width;
+            ctx.height = fb->height;
+            ctx.stride_bytes = fb->stride * 2;
+            ctx.bpp = fb->bpp;
+            ctx.format = fb->format;
+
+            fastboot_info("Framebuffer context: READY");
+            fastboot_info("Geometry validation: PASS");
+            fastboot_info("Entering ARM32 renderer");
+
+            result = m8_payload_entry(&ctx);
+
+            snprintf(buf, sizeof(buf),
+                "Return value: 0x%08x", result);
+            fastboot_info(buf);
+
+            snprintf(buf, sizeof(buf),
+                "Payload magic: 0x%08x",
+                ctx.payload_magic);
+            fastboot_info(buf);
+
+            snprintf(buf, sizeof(buf),
+                "Pixel count: %u",
+                ctx.pixel_count);
+            fastboot_info(buf);
+
+            if (result != 0x4D380112 ||
+                ctx.payload_magic != 0x55464938 ||
+                ctx.pixel_count != ctx.width * ctx.height) {
+                fastboot_fail("Payload verification failed");
+                return;
+            }
+
+            fastboot_info("ARM32 execution: PASS");
+            fastboot_info("Context exchange: PASS");
+            fastboot_info("Framebuffer write loop: PASS");
+            fastboot_info("Return to LK2nd: PASS");
+
+            fastboot_info("RGB565 color bars written");
+            fastboot_info("Check physical display");
+            fastboot_info("==========================");
+
+            fastboot_okay("");
+        }
+
+        '''
+
+        marker = "void aboot_fastboot_register_commands(void)"
+
+        assert marker in s, "Fastboot registration not found"
+
+        s = s.replace(
+            marker,
+            asm + "\n" + code + marker,
+            1
+        )
+
+        marker = '{"boot", cmd_boot},'
+
+        assert marker in s, "Boot command not found"
+
+        s = s.replace(
+            marker,
+            marker +
+            '\n{"oem uefi-info", cmd_oem_uefi_info},' +
+            '\n{"oem boot-uefi", cmd_oem_boot_uefi},',
+            1
+        )
+
+        p.write_text(s)
+
+        print("ARM32 framebuffer renderer integrated")
+        print("Payload size:", len(payload), "bytes")
+        print("V0.1.2 source patch complete")
+        PY
+    - name: Add CPU Environment Prototype V0.2.0
+      run: |
+        cd lk2nd
+
+        python3 - <<'PY'
+        from pathlib import Path
+
+        p = Path("app/aboot/aboot.c")
+        s = p.read_text()
+
+        code = r'''
+
+        /*
+         * HTC M8 CPU Environment Prototype
+         * Version V0.2.0
+         */
+
+        static unsigned char m8_private_stack[16384]
+            __attribute__((aligned(64)));
+
+        extern unsigned int m8_stack_probe(
+            void *stack_top,
+            unsigned int *results);
+
+        __asm__(
+            ".pushsection .text.m8stack,\"ax\",%progbits\n"
+            ".arm\n"
+            ".balign 4\n"
+            ".global m8_stack_probe\n"
+            ".type m8_stack_probe,%function\n"
+
+            "m8_stack_probe:\n"
+            "push {r4-r8, lr}\n"
+            "mov r4, sp\n"
+            "mov r5, r1\n"
+
+            "mrs r6, cpsr\n"
+            "str r6, [r5, #0]\n"
+            "str r4, [r5, #4]\n"
+
+            "bic r0, r0, #7\n"
+            "mov sp, r0\n"
+            "mov r7, sp\n"
+            "str r7, [r5, #8]\n"
+
+            "movw r2, #0x5678\n"
+            "movt r2, #0x1234\n"
+            "push {r2}\n"
+            "pop {r3}\n"
+            "str r3, [r5, #12]\n"
+
+            "mov sp, r4\n"
+            "mov r2, sp\n"
+            "str r2, [r5, #16]\n"
+
+            "movw r0, #0x0200\n"
+            "movt r0, #0x4d38\n"
+            "pop {r4-r8, pc}\n"
+
+            ".size m8_stack_probe, .-m8_stack_probe\n"
+            ".popsection\n"
+        );
+
+        static unsigned int m8_read_cpsr(void)
+        {
+            unsigned int value;
+            __asm__ volatile(
+                "mrs %0, cpsr" : "=r"(value));
+            return value;
+        }
+
+        static unsigned int m8_read_sctlr(void)
+        {
+            unsigned int value;
+            __asm__ volatile(
+                "mrc p15, 0, %0, c1, c0, 0"
+                : "=r"(value));
+            return value;
+        }
+
+        static unsigned int m8_read_midr(void)
+        {
+            unsigned int value;
+            __asm__ volatile(
+                "mrc p15, 0, %0, c0, c0, 0"
+                : "=r"(value));
+            return value;
+        }
+
+        static unsigned int m8_read_ttbr0(void)
+        {
+            unsigned int value;
+            __asm__ volatile(
+                "mrc p15, 0, %0, c2, c0, 0"
+                : "=r"(value));
+            return value;
+        }
+
+        static unsigned int m8_read_ttbr1(void)
+        {
+            unsigned int value;
+            __asm__ volatile(
+                "mrc p15, 0, %0, c2, c0, 1"
+                : "=r"(value));
+            return value;
+        }
+
+        static unsigned int m8_read_ttbcr(void)
+        {
+            unsigned int value;
+            __asm__ volatile(
+                "mrc p15, 0, %0, c2, c0, 2"
+                : "=r"(value));
+            return value;
+        }
+
+        static unsigned int m8_read_dacr(void)
+        {
+            unsigned int value;
+            __asm__ volatile(
+                "mrc p15, 0, %0, c3, c0, 0"
+                : "=r"(value));
+            return value;
+        }
+
+        static unsigned int m8_read_vbar(void)
+        {
+            unsigned int value;
+            __asm__ volatile(
+                "mrc p15, 0, %0, c12, c0, 0"
+                : "=r"(value));
+            return value;
+        }
+
+        static void m8_print_register(
+            const char *name,
+            unsigned int value)
+        {
+            char buf[64];
+
+            snprintf(
+                buf, sizeof(buf),
+                "%s: 0x%08x",
+                name, value);
+
+            fastboot_info(buf);
+        }
+
+        static void cmd_oem_cpu_info(
+            const char *arg,
+            void *data,
+            unsigned sz)
+        {
+            unsigned int sctlr = m8_read_sctlr();
+            unsigned int cpsr = m8_read_cpsr();
+
+            fastboot_info("==========================");
+            fastboot_info("HTC M8 CPU ENVIRONMENT");
+            fastboot_info("Version: V0.2.0");
+
+            m8_print_register("MIDR", m8_read_midr());
+            m8_print_register("CPSR", cpsr);
+            m8_print_register("SCTLR", sctlr);
+            m8_print_register("TTBR0", m8_read_ttbr0());
+            m8_print_register("TTBR1", m8_read_ttbr1());
+            m8_print_register("TTBCR", m8_read_ttbcr());
+            m8_print_register("DACR", m8_read_dacr());
+            m8_print_register("VBAR", m8_read_vbar());
+
+            fastboot_info(
+                sctlr & 1 ?
+                "MMU: ENABLED" :
+                "MMU: DISABLED");
+
+            fastboot_info(
+                sctlr & (1 << 2) ?
+                "Data Cache: ENABLED" :
+                "Data Cache: DISABLED");
+
+            fastboot_info(
+                sctlr & (1 << 12) ?
+                "Instruction Cache: ENABLED" :
+                "Instruction Cache: DISABLED");
+
+            fastboot_info(
+                cpsr & (1 << 7) ?
+                "IRQ: MASKED" :
+                "IRQ: ENABLED");
+
+            fastboot_info(
+                cpsr & (1 << 6) ?
+                "FIQ: MASKED" :
+                "FIQ: ENABLED");
+
+            m8_print_register(
+                "CPU mode", cpsr & 0x1f);
+
+            fastboot_info("==========================");
+            fastboot_okay("");
+        }
+
+        static void cmd_oem_stack_test(
+            const char *arg,
+            void *data,
+            unsigned sz)
+        {
+            unsigned int result[5] = {0};
+            unsigned int ret;
+            unsigned int base;
+            unsigned int top;
+            unsigned int before;
+            unsigned int after;
+
+            base = (unsigned int)m8_private_stack;
+            top = base + sizeof(m8_private_stack);
+
+            fastboot_info("==========================");
+            fastboot_info("HTC M8 PRIVATE STACK TEST");
+            fastboot_info("Stack size: 16384 bytes");
+
+            m8_print_register("Stack base", base);
+            m8_print_register("Stack top", top);
+
+            before = m8_read_cpsr();
+
+            ret = m8_stack_probe(
+                (void *)top,
+                result);
+
+            after = m8_read_cpsr();
+
+            m8_print_register("Entry CPSR", result[0]);
+            m8_print_register("Original SP", result[1]);
+            m8_print_register("Private SP", result[2]);
+            m8_print_register("Stack value", result[3]);
+            m8_print_register("Restored SP", result[4]);
+            m8_print_register("Return value", ret);
+
+            if (ret != 0x4d380200 ||
+                result[2] != (top & ~7U) ||
+                result[3] != 0x12345678 ||
+                result[1] != result[4] ||
+                ((before ^ after) & 0xff)) {
+                fastboot_fail("Private stack test failed");
+                return;
+            }
+
+            fastboot_info("Private stack switch: PASS");
+            fastboot_info("Stack read/write: PASS");
+            fastboot_info("Original stack restore: PASS");
+            fastboot_info("Return to LK2nd: PASS");
+            fastboot_info("==========================");
+
+            fastboot_okay("");
+        }
+
+        static void cmd_oem_handoff_test(
+            const char *arg,
+            void *data,
+            unsigned sz)
+        {
+            unsigned int before;
+            unsigned int after;
+            unsigned int control_before;
+            unsigned int control_after;
+
+            fastboot_info("==========================");
+            fastboot_info("HTC M8 CPU HANDOFF PROBE");
+
+            before = m8_read_cpsr();
+            control_before = m8_read_sctlr();
+
+            /*
+             * Mask IRQ/FIQ temporarily.
+             * Execute barriers.
+             * Restore the original interrupt masks.
+             * MMU and cache configuration remain unchanged.
+             */
+
+            __asm__ volatile(
+                "cpsid if\n"
+                "dsb sy\n"
+                "isb sy\n"
+                "msr cpsr_c, %0\n"
+                "isb sy\n"
+                :
+                : "r"(before)
+                : "memory", "cc"
+            );
+
+            after = m8_read_cpsr();
+            control_after = m8_read_sctlr();
+
+            m8_print_register("CPSR before", before);
+            m8_print_register("CPSR after", after);
+
+            m8_print_register(
+                "SCTLR before", control_before);
+
+            m8_print_register(
+                "SCTLR after", control_after);
+
+            if (((before ^ after) & 0xff) ||
+                control_before != control_after) {
+                fastboot_fail("CPU state mismatch");
+                return;
+            }
+
+            fastboot_info("CPU barrier execution: PASS");
+            fastboot_info("Interrupt state restore: PASS");
+            fastboot_info("MMU state preserved: PASS");
+            fastboot_info("Return to LK2nd: PASS");
+            fastboot_info("==========================");
+
+            fastboot_okay("");
+        }
+
+        '''
+
+        marker = "void aboot_fastboot_register_commands(void)"
+
+        assert marker in s
+
+        s = s.replace(
+            marker,
+            code + "\n" + marker,
+            1
+        )
+
+        marker = '{"boot", cmd_boot},'
+
+        assert marker in s
+
+        s = s.replace(
+            marker,
+            marker +
+            '\n{"oem cpu-info", cmd_oem_cpu_info},' +
+            '\n{"oem stack-test", cmd_oem_stack_test},' +
+            '\n{"oem handoff-test", cmd_oem_handoff_test},',
+            1
+        )
+
+        s = s.replace(
+            'fastboot_info("Version: V0.1.2");',
+            'fastboot_info("Version: V0.2.0");'
+        )
+
+        p.write_text(s)
+
+        print("CPU register reader installed")
+        print("Private stack probe installed")
+        print("CPU handoff probe installed")
+        print("V0.2.0 source patch complete")
+        PY
+    - name: Add MMU and Cache Analyzer V0.2.1
+      run: |
+        cd lk2nd
+
+        python3 - <<'PY'
+        from pathlib import Path
+
+        p = Path("app/aboot/aboot.c")
+        s = p.read_text()
+
+        code = r'''
+
+        static unsigned int m8_read_ctr(void)
+        {
+            unsigned int value;
+
+            __asm__ volatile(
+                "mrc p15, 0, %0, c0, c0, 1"
+                : "=r"(value));
+
+            return value;
+        }
+
+        static unsigned int m8_read_clidr(void)
+        {
+            unsigned int value;
+
+            __asm__ volatile(
+                "mrc p15, 1, %0, c0, c0, 1"
+                : "=r"(value));
+
+            return value;
+        }
+
+        static unsigned int m8_read_mmfr0(void)
+        {
+            unsigned int value;
+
+            __asm__ volatile(
+                "mrc p15, 0, %0, c0, c1, 4"
+                : "=r"(value));
+
+            return value;
+        }
+
+        static unsigned int m8_read_sp(void)
+        {
+            unsigned int value;
+
+            __asm__ volatile(
+                "mov %0, sp"
+                : "=r"(value));
+
+            return value;
+        }
+
+        /*
+         * ARMv7 privileged read address translation.
+         * Use ATS1CPR and PAR rather than directly
+         * dereferencing physical page-table addresses.
+         */
+
+        static int m8_translate(
+            unsigned int va,
+            unsigned int *pa)
+        {
+            unsigned int par;
+            unsigned int cpsr = m8_read_cpsr();
+
+            if (m8_read_ttbcr() & (1U << 31))
+                return 0;
+
+            if (!(m8_read_sctlr() & 1U)) {
+                *pa = va;
+                return 1;
+            }
+
+            __asm__ volatile(
+                "cpsid if\n"
+                "mcr p15, 0, %1, c7, c8, 0\n"
+                "isb sy\n"
+                "mrc p15, 0, %0, c7, c4, 0\n"
+                "msr cpsr_c, %2\n"
+                "isb sy\n"
+                : "=&r"(par)
+                : "r"(va), "r"(cpsr)
+                : "memory", "cc"
+            );
+
+            if (par & 1U)
+                return 0;
+
+            if (par & 2U)
+                *pa = (par & 0xff000000U) |
+                      (va & 0x00ffffffU);
+            else
+                *pa = (par & 0xfffff000U) |
+                      (va & 0x00000fffU);
+
+            return 1;
+        }
+
+        static int m8_report_mapping(
+            const char *name,
+            unsigned int va)
+        {
+            unsigned int pa = 0;
+            char buf[64];
+
+            if (!m8_translate(va, &pa)) {
+                snprintf(buf, sizeof(buf),
+                    "%s: translation fault", name);
+
+                fastboot_info(buf);
+                return 0;
+            }
+
+            snprintf(buf, sizeof(buf),
+                "%s VA=%08x PA=%08x",
+                name, va, pa);
+
+            fastboot_info(buf);
+
+            return va == pa;
+        }
+
+        static int m8_identity_range(
+            unsigned int start,
+            unsigned int end)
+        {
+            unsigned int page;
+            unsigned int pa;
+
+            if (end <= start)
+                return 0;
+
+            page = start & ~0xfffU;
+
+            while (page < end) {
+                if (!m8_translate(page, &pa) ||
+                    page != pa)
+                    return 0;
+
+                if (page > 0xffffefffU)
+                    return 0;
+
+                page += 4096;
+            }
+
+            return 1;
+        }
+
+        static void cmd_oem_mmu_info(
+            const char *arg,
+            void *data,
+            unsigned sz)
+        {
+            unsigned int ttbr0 = m8_read_ttbr0();
+            unsigned int ttbcr = m8_read_ttbcr();
+            unsigned int n = ttbcr & 7U;
+            unsigned int alignment = 1U << (14 - n);
+
+            fastboot_info("HTC M8 MMU ANALYZER");
+            fastboot_info("Version: V0.2.2");
+
+            m8_print_register("SCTLR", m8_read_sctlr());
+            m8_print_register("TTBR0", ttbr0);
+            m8_print_register("TTBR1", m8_read_ttbr1());
+            m8_print_register("TTBCR", ttbcr);
+            m8_print_register("DACR", m8_read_dacr());
+            m8_print_register("MMFR0", m8_read_mmfr0());
+
+            if (ttbcr & (1U << 31)) {
+                fastboot_fail("LPAE not supported by probe");
+                return;
+            }
+
+            m8_print_register(
+                "TTBR0 table base",
+                ttbr0 & ~(alignment - 1U));
+
+            fastboot_info("Short-descriptor format");
+            fastboot_info("Hardware VA translation ready");
+
+            fastboot_okay("");
+        }
+
+        static void cmd_oem_map_check(
+            const char *arg,
+            void *data,
+            unsigned sz)
+        {
+            struct fbcon_config *fb = fbcon_display();
+
+            fastboot_info("HTC M8 ADDRESS MAPPING");
+
+            m8_report_mapping(
+                "Code",
+                (unsigned int)cmd_oem_map_check);
+
+            m8_report_mapping(
+                "Vector",
+                m8_read_vbar());
+
+            m8_report_mapping(
+                "Current SP",
+                m8_read_sp());
+
+            m8_report_mapping(
+                "Private stack",
+                (unsigned int)m8_private_stack);
+
+            m8_report_mapping(
+                "Stack end",
+                (unsigned int)m8_private_stack +
+                sizeof(m8_private_stack) - 1U);
+
+            if (fb && fb->base) {
+                m8_report_mapping(
+                    "Framebuffer",
+                    (unsigned int)fb->base);
+            }
+
+            fastboot_okay("");
+        }
+
+        static void cmd_oem_cache_info(
+            const char *arg,
+            void *data,
+            unsigned sz)
+        {
+            unsigned int ctr = m8_read_ctr();
+            unsigned int clidr = m8_read_clidr();
+            unsigned int sctlr = m8_read_sctlr();
+            char buf[64];
+
+            fastboot_info("HTC M8 CACHE ANALYZER");
+
+            m8_print_register("CTR", ctr);
+            m8_print_register("CLIDR", clidr);
+            m8_print_register("SCTLR", sctlr);
+
+            snprintf(buf, sizeof(buf),
+                "I-cache min line: %u bytes",
+                4U << (ctr & 15U));
+
+            fastboot_info(buf);
+
+            snprintf(buf, sizeof(buf),
+                "D-cache min line: %u bytes",
+                4U << ((ctr >> 16) & 15U));
+
+            fastboot_info(buf);
+
+            fastboot_info(
+                sctlr & (1U << 2) ?
+                "Data cache: ENABLED" :
+                "Data cache: DISABLED");
+
+            fastboot_info(
+                sctlr & (1U << 12) ?
+                "Instruction cache: ENABLED" :
+                "Instruction cache: DISABLED");
+
+            fastboot_okay("");
+        }
+
+        static void cmd_oem_identity_test(
+            const char *arg,
+            void *data,
+            unsigned sz)
+        {
+            struct fbcon_config *fb = fbcon_display();
+            unsigned int base;
+            unsigned int size;
+            int pass = 1;
+
+            fastboot_info("HTC M8 IDENTITY MAPPING");
+
+            pass &= m8_report_mapping(
+                "Code",
+                (unsigned int)cmd_oem_identity_test);
+
+            pass &= m8_report_mapping(
+                "Vector",
+                m8_read_vbar());
+
+            pass &= m8_report_mapping(
+                "Current SP",
+                m8_read_sp());
+
+            base = (unsigned int)m8_private_stack;
+
+            pass &= m8_identity_range(
+                base,
+                base + sizeof(m8_private_stack));
+
+            if (fb && fb->base) {
+                base = (unsigned int)fb->base;
+
+                size = fb->stride *
+                       fb->height *
+                       (fb->bpp / 8);
+
+                if (size == 4147200U &&
+                    base <= 0xffffffffU - size) {
+
+                    if (m8_identity_range(
+                            base, base + size))
+                        fastboot_info(
+                            "Framebuffer identity: PASS");
+                    else
+                        fastboot_info(
+                            "Framebuffer identity: NO");
+                }
+            }
+
+            if (!pass) {
+                fastboot_fail(
+                    "Required identity mapping failed");
+                return;
+            }
+
+            fastboot_info("Core identity checks: PASS");
+            fastboot_okay("");
+        }
+
+        '''
+
+        marker = "void aboot_fastboot_register_commands(void)"
+
+        assert marker in s
+
+        s = s.replace(
+            marker,
+            code + "\n" + marker,
+            1
+        )
+
+        marker = '{"boot", cmd_boot},'
+
+        assert marker in s
+
+        s = s.replace(
+            marker,
+            marker +
+            '\n{"oem mmu-info", cmd_oem_mmu_info},' +
+            '\n{"oem map-check", cmd_oem_map_check},' +
+            '\n{"oem cache-info", cmd_oem_cache_info},' +
+            '\n{"oem identity-test", cmd_oem_identity_test},',
+            1
+        )
+
+        p.write_text(s)
+
+        print("V0.2.1 MMU analyzer installed")
+        PY
+    - name: Add MMU-off Prototype V0.2.2
+      run: |
+        cd lk2nd
+
+        python3 - <<'PY'
+        from pathlib import Path
+
+        p = Path("app/aboot/aboot.c")
+        s = p.read_text()
+
+        code = r'''
+
+        extern unsigned int m8_mmu_off_probe(void);
+        extern unsigned char m8_mmu_off_probe_end[];
+
+        /*
+         * Register-only MMU transition.
+         *
+         * No memory access or stack access while
+         * address translation is disabled.
+         *
+         * Cache state is preserved. This probe
+         * does not perform a complete OS handoff.
+         */
+
+        __asm__(
+            ".pushsection .text.m8mmu,\"ax\",%progbits\n"
+            ".arm\n"
+            ".balign 64\n"
+
+            ".global m8_mmu_off_probe\n"
+            ".type m8_mmu_off_probe,%function\n"
+
+            "m8_mmu_off_probe:\n"
+
+            "mrs r3, cpsr\n"
+            "cpsid if\n"
+
+            "mrc p15, 0, r1, c1, c0, 0\n"
+
+            "bic r2, r1, #1\n"
+
+            "dsb sy\n"
+            "isb sy\n"
+
+            "mcr p15, 0, r2, c1, c0, 0\n"
+            "isb sy\n"
+
+            "mrc p15, 0, r0, c1, c0, 0\n"
+            "and r0, r0, #1\n"
+
+            "dsb sy\n"
+
+            "mcr p15, 0, r1, c1, c0, 0\n"
+            "isb sy\n"
+
+            "cmp r0, #0\n"
+            "bne 1f\n"
+
+            "movw r0, #0x0222\n"
+            "movt r0, #0x4d38\n"
+            "b 2f\n"
+
+            "1:\n"
+            "mvn r0, #0\n"
+
+            "2:\n"
+            "msr cpsr_c, r3\n"
+            "isb sy\n"
+            "bx lr\n"
+
+            ".global m8_mmu_off_probe_end\n"
+            "m8_mmu_off_probe_end:\n"
+
+            ".size m8_mmu_off_probe, "
+            ".-m8_mmu_off_probe\n"
+
+            ".popsection\n"
+        );
+
+        static void cmd_oem_mmu_off_test(
+            const char *arg,
+            void *data,
+            unsigned sz)
+        {
+            unsigned int start;
+            unsigned int end;
+            unsigned int before;
+            unsigned int after;
+            unsigned int result;
+            unsigned int cpsr_before;
+            unsigned int cpsr_after;
+            unsigned int sp;
+
+            fastboot_info("HTC M8 MMU-OFF PROBE");
+            fastboot_info("Version: V0.2.2");
+
+            /*
+             * Explicit confirmation required.
+             */
+
+            if (!arg ||
+                strcmp(arg, " CONFIRM") != 0) {
+                fastboot_fail(
+                    "Use mmu-off-test CONFIRM");
+                return;
+            }
+
+            before = m8_read_sctlr();
+
+            if (!(before & 1U)) {
+                fastboot_fail("MMU already disabled");
+                return;
+            }
+
+            if (m8_read_ttbcr() != 0) {
+                fastboot_fail("Unexpected TTBCR");
+                return;
+            }
+
+            cpsr_before = m8_read_cpsr();
+
+            if ((cpsr_before & 31U) != 0x13U) {
+                fastboot_fail("Expected SVC mode");
+                return;
+            }
+
+            start = (unsigned int)m8_mmu_off_probe;
+            end = (unsigned int)m8_mmu_off_probe_end;
+
+            m8_print_register("Probe start", start);
+            m8_print_register("Probe end", end);
+
+            if (!m8_identity_range(start, end)) {
+                fastboot_fail("Probe not identity mapped");
+                return;
+            }
+
+            sp = m8_read_sp();
+
+            if (!m8_report_mapping("Current SP", sp) ||
+                !m8_report_mapping(
+                    "Vector", m8_read_vbar())) {
+                fastboot_fail("Identity check failed");
+                return;
+            }
+
+            fastboot_info("Probe mapping: PASS");
+            fastboot_info("Entering MMU-off probe");
+
+            result = m8_mmu_off_probe();
+
+            after = m8_read_sctlr();
+            cpsr_after = m8_read_cpsr();
+
+            m8_print_register("SCTLR before", before);
+            m8_print_register("SCTLR after", after);
+            m8_print_register("Return value", result);
+
+            if (result != 0x4d380222U ||
+                before != after ||
+                ((cpsr_before ^ cpsr_after) & 0x1ffU)) {
+
+                fastboot_fail("MMU probe verification failed");
+                return;
+            }
+
+            fastboot_info("MMU disable readback: PASS");
+            fastboot_info("MMU restoration: PASS");
+            fastboot_info("Interrupt restoration: PASS");
+            fastboot_info("Return to LK2nd: PASS");
+
+            fastboot_okay("");
+        }
+
+        '''
+
+        marker = "void aboot_fastboot_register_commands(void)"
+
+        assert marker in s
+
+        s = s.replace(
+            marker,
+            code + "\n" + marker,
+            1
+        )
+
+        marker = '{"boot", cmd_boot},'
+
+        assert marker in s
+
+        s = s.replace(
+            marker,
+            marker +
+            '\n{"oem mmu-off-test", cmd_oem_mmu_off_test},',
+            1
+        )
+
+        s = s.replace(
+            'fastboot_info("Version: V0.2.0");',
+            'fastboot_info("Version: V0.2.2");'
+        )
+
+        p.write_text(s)
+
+        print("V0.2.2 MMU-off prototype installed")
+        PY
+    - name: Add RAM-only native UEFI handoff
+      shell: bash
+      run: |
+        cat > m8_handoff.c <<'M8_SOURCE_EOF'
+        /* HTC M8 V1.0.0-dev: only a RAM handoff; nothing is written to storage. */
+        #define M8_RAM_START 0x14000000U
+        #define M8_RAM_END   0x18000000U
+        #define M8_FD_BYTES  0x00200000U
+        #define M8_FB_START  0x10a44000U
+        #define M8_FB_BYTES  (1080U * 1920U * 2U)
+        #define M8_CRC       @CRC@U
+        extern void qtimer_uninit(void);
+
+        static unsigned int m8_crc32(const unsigned char *p, unsigned int n)
+        {
+            unsigned int crc = ~0U, j;
+            while (n--) {
+                crc ^= *p++;
+                for (j = 0; j < 8; ++j)
+                    crc = (crc >> 1) ^ (0xedb88320U & (0U - (crc & 1U)));
+            }
+            return ~crc;
+        }
+
+        static int m8_ram_valid(void)
+        {
+            struct smem_ram_ptable table;
+            unsigned int i;
+            int found = 0;
+            if (!smem_ram_ptable_init(&table) || table.len > 32)
+                return 0;
+            for (i = 0; i < table.len; ++i) {
+                unsigned long long start = table.parts[i].start;
+                unsigned long long end = start + table.parts[i].size;
+                if (table.parts[i].category == SDRAM &&
+                    table.parts[i].type == SYS_MEMORY) {
+                    if (start <= M8_RAM_START && end >= M8_RAM_END)
+                        found = 1;
+                } else if (start < M8_RAM_END && end > M8_RAM_START) {
+                    return 0;
+                }
+            }
+            return found && m8_identity_range(M8_RAM_START, M8_RAM_END);
+        }
+
+        static int m8_fb_valid(void)
+        {
+            struct fbcon_config *fb = fbcon_display();
+            return fb && (unsigned int)fb->base == M8_FB_START &&
+                fb->width == 1080 && fb->height == 1920 &&
+                fb->stride == 1080 && fb->bpp == 16 && fb->format == 0 &&
+                m8_identity_range(M8_FB_START, M8_FB_START + M8_FB_BYTES);
+        }
+
+        #include <lib/bio.h>
+        static unsigned char secbuf[512] __attribute__((aligned(64)));
+        static bdev_t *sddev;
+        static unsigned part,span,fatstart,datafirst,clusters,spc;
+        static unsigned rd16(const unsigned char *p){return p[0]|(p[1]<<8);}
+        static unsigned rd32(const unsigned char *p){return rd16(p)|(rd16(p+2)<<16);}
+        static int sector(unsigned n){
+            return n<span && bio_read_block(sddev,secbuf,part+n,1)==512;
+        }
+        static int validcl(unsigned c){return c>=2 && c-2<clusters;}
+        static unsigned nextcl(unsigned c){
+            if(!sector(fatstart+c/128))return 0;
+            return rd32(secbuf+(c%128)*4)&0xfffffff;
+        }
+        static unsigned lookup8(unsigned dir,const char *name,int folder,unsigned *len){
+            unsigned i,j,k;
+            for(k=0;k<128 && validcl(dir);k++,dir=nextcl(dir)){
+                for(i=0;i<spc;i++){
+                    if(!sector(datafirst+(dir-2)*spc+i))return 0;
+                    for(j=0;j<512;j+=32){
+                        unsigned char *p=secbuf+j;
+                        if(!*p)return 0;
+                        if(*p==229 || (p[11]&8) || !!(p[11]&16)!=folder || memcmp(p,name,11))continue;
+                        *len=rd32(p+28);
+                        return (rd16(p+20)<<16)|rd16(p+26);
+                    }
+                }
+            }
+            return 0;
+        }
+        static const char *readboot(unsigned char *dst,unsigned *len){
+            unsigned c,i,n,done=0,fats,fatsz,pe;
+            part=0;span=sddev->block_count;
+            if(sddev->block_size!=512 || !sector(0) || rd16(secbuf+510)!=0xaa55)return "SD MBR invalid";
+            part=rd32(secbuf+454);span=rd32(secbuf+458);
+            if(!part || part>=sddev->block_count || span>sddev->block_count-part || !sector(0))return "SD partition 1 invalid";
+            spc=secbuf[13];fats=secbuf[16];fatstart=rd16(secbuf+14);fatsz=rd32(secbuf+36);c=rd32(secbuf+44);
+            if(rd16(secbuf+11)!=512 || rd16(secbuf+17) || !spc || spc>128 || (spc&(spc-1)) ||
+               !fatstart || !fats || fats>2 || !fatsz || rd32(secbuf+32)>span)return "Expected FAT32";
+            span=rd32(secbuf+32);
+            if(span<=fatstart || fatsz>(span-fatstart)/fats)return "Bad FAT extent";
+            datafirst=fatstart+fats*fatsz;clusters=(span-datafirst)/spc;
+            if(clusters<65525 || clusters>0xffffff0 || (clusters+129)/128>fatsz)return "Bad cluster count";
+            c=lookup8(c,"EFI        ",1,len);
+            c=lookup8(c,"BOOT       ",1,len);
+            c=lookup8(c,"BOOTARM EFI",0,len);
+            if(!validcl(c))return "EFI/BOOT/BOOTARM.EFI unavailable";
+            if(*len<256 || *len>0x1ff000)return "EFI size out of range";
+            while(done<*len){
+                if(!validcl(c))return "Broken FAT chain";
+                for(i=0;i<spc && done<*len;i++){
+                    if(!sector(datafirst+(c-2)*spc+i))return "SD read error";
+                    n=*len-done;if(n>512)n=512;
+                    memcpy(dst+done,secbuf,n);done+=n;
+                }
+                c=nextcl(c);
+            }
+            if(c<0xffffff8)return "FAT chain length mismatch";
+            pe=rd32(dst+60);
+            if(rd16(dst)!=0x5a4d || pe>*len-96 || rd32(dst+pe)!=0x4550 ||
+               rd16(dst+pe+24)!=0x10b || rd16(dst+pe+92)!=10 ||
+               (rd16(dst+pe+4)!=0x1c2 && rd16(dst+pe+4)!=0x1c4))return "Expected ARM32 EFI application";
+            return NULL;
+        }
+        static int m8sd(void){
+            char name[32];unsigned len=0;const char *err;
+            unsigned *meta=(unsigned *)0x14200000;
+            unsigned char *dst=(unsigned char *)0x14201000;
+            if(!m8_ram_valid()){fastboot_fail("RAM preflight failed");return 0;}
+            meta[0]=0;
+            snprintf(name,sizeof(name),"hd%d",(int)FS_BOOT_DEV_SDCARD);
+            fastboot_info(name);
+            sddev=bio_open(name);
+            if(!sddev){fastboot_fail("SD device not registered");return 0;}
+            err=readboot(dst,&len);bio_close(sddev);
+            if(err){fastboot_fail(err);return 0;}
+            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385344;
+            arch_clean_invalidate_cache_range(0x14200000,0x200000);
+            m8_print_register("BOOTARM bytes",len);
+            m8_print_register("BOOTARM CRC32",meta[2]);
+            fastboot_info("ARM32 EFI read OK (unsigned input)");
+            return 1;
+        }
+        static void cmd_m8sd(const char *arg,void *data,unsigned sz){if(m8sd())fastboot_okay("");}
+
+        static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
+        {
+            struct fbcon_config *fb = fbcon_display();
+            fastboot_info("HTC M8 UEFI V1.0.0-dev / RAM-only");
+            fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
+            fastboot_info("Arena: 0x14000000..0x17ffffff");
+            fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
+            m8_print_register("Expected FD CRC32", M8_CRC);
+            fastboot_info(m8_ram_valid() ? "RAM arena: PASS" : "RAM arena: FAIL");
+            fastboot_info(m8_fb_valid() ? "Framebuffer: PASS" : "Framebuffer: FAIL");
+            fastboot_info(fb && !fb->update_start ? "Auto refresh: PASS" : "Run display-auto-refresh first");
+            fastboot_info("Check trusted SD with oem m8-sd first");
+            fastboot_okay("");
+        }
+
+        static void cmd_oem_m8_start(const char *arg, void *data, unsigned sz)
+        {
+            unsigned int start = (unsigned int)data;
+            struct fbcon_config *fb = fbcon_display();
+            unsigned int i;
+            volatile unsigned short *pixels = (volatile unsigned short *)M8_FB_START;
+            void (*entry)(void) = (void (*)(void))M8_RAM_START;
+            if (!arg) { fastboot_fail("CONFIRM required"); return; }
+            while (*arg == ' ') ++arg;
+            if (strcmp(arg, "CONFIRM")) { fastboot_fail("CONFIRM required"); return; }
+            if (!m8_ram_valid() || !m8_fb_valid() || !fb || fb->update_start) {
+                fastboot_fail("RAM/FB/refresh preflight failed"); return;
+            }
+            if ((m8_read_cpsr() & 31U) != 0x13U || m8_read_ttbcr() != 0) {
+                fastboot_fail("Unexpected CPU state"); return;
+            }
+            if (sz != M8_FD_BYTES || start != (unsigned int)target_get_scratch_address() ||
+                start > 0xffffffffU - sz ||
+                (start < M8_RAM_END && start + sz > M8_RAM_START) ||
+                !m8_identity_range(start, start + sz)) {
+                fastboot_fail("Stage the exact V1.0.0-dev FD first"); return;
+            }
+            if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
+                memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
+                m8_crc32(data, sz) != M8_CRC) {
+                fastboot_fail("FD format or CRC mismatch"); return;
+            }
+            if(!m8sd())return;
+            memcpy((void *)M8_RAM_START, data, sz);
+            arch_clean_invalidate_cache_range(M8_RAM_START, sz);
+            fastboot_info("FD CRC32: PASS; RAM copy complete");
+            fastboot_info("Leaving LK2nd. USB will disconnect.");
+            fastboot_okay("");
+            fastboot_stop();
+            enter_critical_section();
+            __asm__ volatile("cpsid aif" ::: "memory");
+            qtimer_uninit();
+            for (i = 0; i < 1080U*400U; ++i)
+                pixels[i] = i < 1080U*80U ? 0xffffU : 0;
+            arch_clean_invalidate_cache_range(M8_FB_START, M8_FB_BYTES);
+            arch_disable_cache(UCACHE);
+        #if ARM_WITH_MMU
+            arch_disable_mmu();
+        #endif
+            __asm__ volatile("dsb sy; isb sy" ::: "memory");
+            entry();
+            for (;;) { __asm__ volatile("wfi"); }
+        }
+        M8_SOURCE_EOF
+        python3 - <<'M8PY'
+        from pathlib import Path
+        p=Path('lk2nd/app/aboot/aboot.c')
+        s=p.read_text()
+        code=Path('m8_handoff.c').read_text().replace('@CRC@',Path('fd_crc.txt').read_text().strip())
+        marker='void aboot_fastboot_register_commands(void)'
+        assert marker in s
+        s=s.replace(marker,code+'\n'+marker,1)
+        s=s.replace('#include <app.h>','#include <app.h>\n#include <smem.h>',1)
+        marker='{"boot", cmd_boot},'
+        assert marker in s
+        s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-start", cmd_oem_m8_start},',1)
+        s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
+        s=s.replace('Version: V0.2.2','Version: V1.0.0-dev')
+        p.write_text(s)
+        M8PY
+    - name: Compile LK2nd V1.0.0-dev
+      shell: bash
+      run: |
+        cd lk2nd
+        make -j4 TOOLCHAIN_PREFIX=arm-none-eabi- lk2nd-msm8974
+    - name: Package firmware and source
+      shell: bash
+      run: |
+        cp lk2nd/build-lk2nd-msm8974/lk2nd.img output/lk2nd.img
+        python3 - <<'M8PY'
+        from pathlib import Path
+        assert Path('output/lk2nd.img').read_bytes()[:8] == b'ANDROID!'
+        M8PY
+        cp -r M8Pkg output/ 2>/dev/null || cp -r edk2/M8Pkg output/
+        cp m8_handoff.c output/
+        cp fd_crc.txt output/
+        cat > output/README.txt <<'M8EOF'
+        HTC M8 UEFI V1.0.0-dev -- native ARM32 EDK2 RAM prototype
+        Experimental; successful build does not mean successful hardware execution.
+        Do not flash M8_UEFI.fd, QEMU_EFI.fd, or any stock NBH.
+        Start LK2nd using your already verified non-permanent boot method.
+        fastboot oem m8-info
+        fastboot oem display-auto-refresh
+        fastboot oem m8-info
+        Only proceed if RAM, framebuffer and auto refresh all PASS.
+        Use only trusted media; no EFI signature verification.
+        fastboot oem m8-sd
+        fastboot stage M8_UEFI.fd
+        fastboot oem m8-start CONFIRM
+        USB disconnect is expected. Recovery: hold hardware power to restart.
+        Screen bands from top: white=LK jump, blue=SEC C entry,
+        cyan=EDK2 MMU setup returned, yellow=GOP DXE driver entry,
+        green=real GOP installation/query/fill/readback passed. Red=failure.
+        Magenta=LoadImage attempted, second cyan=StartImage call site. Red/green return band and 32 status bits. No BCD filesystem or ACPI yet.
+        Do not mistake staged image checksum for signature verification.
+        M8EOF
+        (cd output && sha256sum lk2nd.img M8_UEFI.fd > SHA256SUMS.txt)
+    - name: Upload V1.0.0-dev native prototype
+      uses: actions/upload-artifact@v4
+      with:
+        name: HTC-M8-UEFI-V1.0.0-dev
+        path: output/
+        if-no-files-found: error
