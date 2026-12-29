@@ -102,6 +102,26 @@ jobs:
           print("GPIO Debug V0.0.3 applied")
           PY
 
+      - name: USB Controller Fix V0.0.5
+        run: |
+          cd lk2nd
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("target/msm8974/init.c")
+          s = p.read_text()
+
+          old = "const char * target_usb_controller()\n{"
+
+          new = old + '\n\treturn "ci";\n'
+
+          assert old in s, "USB controller patch target not found"
+
+          p.write_text(s.replace(old, new, 1))
+
+          print("V0.0.5: Force ChipIdea USB controller")
+          PY
+          
       - name: Compile
         run: |
           cd lk2nd
