@@ -1,0 +1,115 @@
+
+name: HTC M8 Legacy V0.0.3
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:buster
+
+    steps:
+      - name: Install dependencies
+        run: |
+          printf '%s\n' \
+            'deb http://archive.debian.org/debian buster main' \
+            'deb http://archive.debian.org/debian-security buster/updates main' \
+            > /etc/apt/sources.list
+          apt-get -o Acquire::Check-Valid-Until=false update
+          apt-get install -y git ca-certificates gcc libc6-dev gcc-arm-none-eabi device-tree-compiler libfdt-dev make python3
+
+      - name: Download LK2nd 0.16.0
+        run: |
+          git clone --depth 1 --branch 0.16.0 https://github.com/msm8916-mainline/lk2nd.git
+
+      - name: Patch HTC M8 V0.0.2
+        run: |
+          cd lk2nd
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("lk2nd/lk2nd-device.c")
+          s = p.read_text()
+          old = "static int lk2nd_find_device_offset(const void *fdt)\n{\n\tint offset;"
+          new = old + "\n\toffset = fdt_node_offset_by_compatible(fdt, -1, \"htc,m8\");\n\tif (offset >= 0)\n\t\treturn offset;\n"
+          assert old in s, "Patch target not found"
+          p.write_text(s.replace(old, new, 1))
+          print("HTC M8 V0.0.2 patch applied")
+          PY
+      
+      - name: GPIO Debug V0.0.3
+        run: |
+          cd lk2nd
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("platform/msm_shared/menu_keys_detect.c")
+          s = p.read_text()
+
+          s = s.replace(
+              '#include <string.h>',
+              '#include <string.h>\n#include <stdio.h>'
+          )
+
+          old = "void keys_detect_init()"
+
+          new = r'''
+          extern int target_volume_up_old();
+          extern uint32_t target_volume_down_old();
+
+          static void m8_gpio_debug(void)
+          {
+              char buf[256];
+              char *c;
+              unsigned int g27, g28, up, down, power;
+
+              while (1) {
+                  g27 = gpio_status(27);
+                  g28 = gpio_status(28);
+                  up = target_volume_up_old();
+                  down = target_volume_down_old();
+                  power = pm8x41_get_pwrkey_is_pressed();
+
+                  snprintf(buf, sizeof(buf),
+                      "HTC M8 GPIO DEBUG V0.0.3\n\n"
+                      "GPIO 27: %u\n"
+                      "GPIO 28: %u\n"
+                      "PMIC UP: %u\n"
+                      "PMIC DOWN: %u\n"
+                      "POWER: %u\n",
+                      g27, g28, up, down, power);
+
+                  fbcon_clear();
+
+                  for (c = buf; *c; c++)
+                      fbcon_putc(*c);
+
+                  thread_sleep(300);
+              }
+          }
+
+          void keys_detect_init()
+          '''
+
+          assert old in s
+          s = s.replace(old, new, 1)
+
+          old = "keys_detect_init();"
+          assert old in s
+          s = s.replace(old, "m8_gpio_debug();", 1)
+
+          p.write_text(s)
+          print("GPIO Debug V0.0.3 applied")
+          PY
+
+      - name: Compile
+        run: |
+          cd lk2nd
+          make -j4 TOOLCHAIN_PREFIX=arm-none-eabi- lk2nd-msm8974
+
+      - name: Upload IMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: HTC-M8-Legacy-V0.0.3
+          path: lk2nd/build-lk2nd-msm8974/lk2nd.img
+          if-no-files-found: error
