@@ -1,0 +1,468 @@
+
+name: HTC M8 UEFI V0.1.1
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:buster
+
+    steps:
+      - name: Install dependencies
+        run: |
+          printf '%s\n' \
+            'deb http://archive.debian.org/debian buster main' \
+            'deb http://archive.debian.org/debian-security buster/updates main' \
+            > /etc/apt/sources.list
+
+          apt-get -o Acquire::Check-Valid-Until=false update
+
+          apt-get install -y \
+            git \
+            ca-certificates \
+            gcc \
+            libc6-dev \
+            gcc-arm-none-eabi \
+            device-tree-compiler \
+            libfdt-dev \
+            make \
+            python3
+
+      - name: Download LK2nd 0.16.0
+        run: |
+          git clone --depth 1 --branch 0.16.0 \
+            https://github.com/msm8916-mainline/lk2nd.git
+
+      - name: Fix HTC M8 Device Matching
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("lk2nd/lk2nd-device.c")
+          s = p.read_text()
+
+          old = "static int lk2nd_find_device_offset(const void *fdt)\n{\n\tint offset;"
+
+          new = old + """
+              offset = fdt_node_offset_by_compatible(
+                  fdt, -1, "htc,m8");
+
+              if (offset >= 0)
+                  return offset;
+          """
+
+          assert old in s
+          p.write_text(s.replace(old, new, 1))
+
+          print("HTC M8 device matching patch applied")
+          PY
+
+      - name: Fix HTC M8 GPIO Keys
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          p = Path("lk2nd/target_keys_lk2nd.c")
+          s = p.read_text()
+
+          old = "udelay(10000);"
+
+          new = """
+              gpio_tlmm_config(
+                  27, 0, GPIO_INPUT,
+                  GPIO_PULL_UP, GPIO_2MA, GPIO_ENABLE);
+
+              gpio_tlmm_config(
+                  28, 0, GPIO_INPUT,
+                  GPIO_PULL_UP, GPIO_2MA, GPIO_ENABLE);
+
+              udelay(10000);
+          """
+
+          assert old in s
+          s = s.replace(old, new, 1)
+
+          s, n = re.subn(
+              r'int\s+target_volume_up\s*\(\s*\)\s*\{[^}]*\}',
+              """int target_volume_up()
+          {
+              return gpio_status(28) == 0;
+          }""",
+              s,
+              count=1
+          )
+
+          assert n == 1
+
+          s, n = re.subn(
+              r'int\s+target_volume_down\s*\(\s*\)\s*\{[^}]*\}',
+              """int target_volume_down()
+          {
+              return gpio_status(27) == 0;
+          }""",
+              s,
+              count=1
+          )
+
+          assert n == 1
+          p.write_text(s)
+
+          print("HTC M8 GPIO patch applied")
+          PY
+
+      - name: Fix USB ChipIdea Controller
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("target/msm8974/init.c")
+          s = p.read_text()
+
+          old = "const char * target_usb_controller()\n{"
+          new = old + '\n\treturn "ci";\n'
+
+          assert old in s
+          p.write_text(s.replace(old, new, 1))
+
+          print("ChipIdea USB controller enabled")
+          PY
+
+      - name: Build ARM32 Payload
+        run: |
+          cd lk2nd
+
+          mkdir -p m8-uefi
+
+          cat > m8-uefi/payload.S <<'ASM'
+          .syntax unified
+          .arch armv7-a
+          .arm
+          .section .text.payload,"ax",%progbits
+          .balign 4
+          .global m8_payload_entry
+          .type m8_payload_entry,%function
+
+          m8_payload_entry:
+              cmp r0, #0
+              beq payload_error
+
+              ldr r1, [r0, #0]
+              cmp r1, #0
+              beq payload_error
+
+              ldr r1, [r0, #4]
+              cmp r1, #0
+              beq payload_error
+
+              ldr r1, [r0, #8]
+              cmp r1, #0
+              beq payload_error
+
+              ldr r1, [r0, #12]
+              cmp r1, #0
+              beq payload_error
+
+              ldr r1, [r0, #16]
+              cmp r1, #16
+              bne payload_error
+
+              movw r1, #0x4938
+              movt r1, #0x5546
+              str r1, [r0, #24]
+
+              ldr r1, [r0, #4]
+              ldr r2, [r0, #8]
+              mul r3, r1, r2
+              str r3, [r0, #28]
+
+              movw r0, #0x0111
+              movt r0, #0x4D38
+              bx lr
+
+          payload_error:
+              mvn r0, #0
+              bx lr
+
+          .size m8_payload_entry, .-m8_payload_entry
+          ASM
+
+          arm-none-eabi-gcc \
+            -march=armv7-a \
+            -marm \
+            -ffreestanding \
+            -nostdlib \
+            -c m8-uefi/payload.S \
+            -o m8-uefi/payload.o
+
+          arm-none-eabi-objdump \
+            -d m8-uefi/payload.o
+
+          arm-none-eabi-objcopy \
+            -O binary \
+            -j .text.payload \
+            m8-uefi/payload.o \
+            m8-uefi/payload.bin
+
+          ls -lh m8-uefi/payload.bin
+
+      - name: Integrate UEFI Prototype V0.1.1
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import struct
+
+          p = Path("app/aboot/aboot.c")
+          s = p.read_text()
+
+          payload = Path("m8-uefi/payload.bin").read_bytes()
+
+          assert len(payload) > 0
+          assert len(payload) % 4 == 0
+
+          words = struct.unpack(
+              "<" + "I" * (len(payload) // 4),
+              payload
+          )
+
+          asm = (
+              '__asm__(\n'
+              '    ".pushsection .text.m8payload,'
+              '\\"ax\\",%progbits\\n"\n'
+              '    ".arm\\n"\n'
+              '    ".balign 4\\n"\n'
+              '    ".global m8_payload_entry\\n"\n'
+              '    ".type m8_payload_entry,%function\\n"\n'
+              '    "m8_payload_entry:\\n"\n'
+          )
+
+          for word in words:
+              asm += '    ".word 0x%08x\\n"\n' % word
+
+          asm += (
+              '    ".size m8_payload_entry, '
+              '.-m8_payload_entry\\n"\n'
+              '    ".popsection\\n"\n'
+              ');\n'
+          )
+
+          code = r'''
+
+          struct m8_uefi_context {
+              unsigned int framebuffer;
+              unsigned int width;
+              unsigned int height;
+              unsigned int stride_bytes;
+              unsigned int bpp;
+              unsigned int format;
+              unsigned int payload_magic;
+              unsigned int pixel_count;
+          };
+
+          extern unsigned int m8_payload_entry(
+              struct m8_uefi_context *ctx);
+
+          static void cmd_oem_uefi_info(
+              const char *arg,
+              void *data,
+              unsigned sz)
+          {
+              struct fbcon_config *fb = fbcon_display();
+              char buf[64];
+
+              if (!fb) {
+                  fastboot_fail("Framebuffer unavailable");
+                  return;
+              }
+
+              fastboot_info("==========================");
+              fastboot_info("HTC M8 UEFI PROJECT");
+              fastboot_info("Version: V0.1.1");
+              fastboot_info("Architecture: ARM32");
+              fastboot_info("Platform: MSM8974");
+              fastboot_info("==========================");
+
+              snprintf(buf, sizeof(buf),
+                  "FB base: %p", fb->base);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Width: %u", fb->width);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Height: %u", fb->height);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Stride pixels: %u", fb->stride);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Stride bytes: %u",
+                  fb->stride * (fb->bpp / 8));
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "BPP: %u", fb->bpp);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Format: %u", fb->format);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Framebuffer bytes: %u",
+                  fb->stride * fb->height * (fb->bpp / 8));
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Refresh callback: %p",
+                  (void *)fb->update_start);
+              fastboot_info(buf);
+
+              fastboot_okay("");
+          }
+
+          static void cmd_oem_boot_uefi(
+              const char *arg,
+              void *data,
+              unsigned sz)
+          {
+              struct fbcon_config *fb = fbcon_display();
+              struct m8_uefi_context ctx = {0};
+              unsigned int result;
+              char buf[64];
+
+              fastboot_info("==========================");
+              fastboot_info("HTC M8 ARM32 PAYLOAD");
+              fastboot_info("Prototype V0.1.1");
+
+              if (!fb || !fb->base) {
+                  fastboot_fail("Framebuffer unavailable");
+                  return;
+              }
+
+              if (fb->bpp != 16 || fb->format != 0) {
+                  fastboot_fail("Expected RGB565 framebuffer");
+                  return;
+              }
+
+              ctx.framebuffer = (unsigned int)fb->base;
+              ctx.width = fb->width;
+              ctx.height = fb->height;
+              ctx.stride_bytes = fb->stride * 2;
+              ctx.bpp = fb->bpp;
+              ctx.format = fb->format;
+
+              fastboot_info("Framebuffer context: READY");
+              fastboot_info("Entering ARM32 payload");
+
+              result = m8_payload_entry(&ctx);
+
+              snprintf(buf, sizeof(buf),
+                  "Return value: 0x%08x", result);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Payload magic: 0x%08x",
+                  ctx.payload_magic);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Pixel count: %u",
+                  ctx.pixel_count);
+              fastboot_info(buf);
+
+              if (result != 0x4D380111 ||
+                  ctx.payload_magic != 0x55464938 ||
+                  ctx.pixel_count != ctx.width * ctx.height) {
+                  fastboot_fail("Payload verification failed");
+                  return;
+              }
+
+              fastboot_info("ARM32 execution: PASS");
+              fastboot_info("Context exchange: PASS");
+              fastboot_info("Return to LK2nd: PASS");
+              fastboot_info("==========================");
+
+              fastboot_okay("");
+          }
+
+          '''
+
+          marker = "void aboot_fastboot_register_commands(void)"
+
+          assert marker in s
+
+          s = s.replace(
+              marker,
+              asm + "\n" + code + marker,
+              1
+          )
+
+          marker = '{"boot", cmd_boot},'
+
+          assert marker in s
+
+          s = s.replace(
+              marker,
+              marker +
+              '\n{"oem uefi-info", cmd_oem_uefi_info},' +
+              '\n{"oem boot-uefi", cmd_oem_boot_uefi},',
+              1
+          )
+
+          p.write_text(s)
+
+          print("ARM32 payload integrated")
+          print("Payload size:", len(payload), "bytes")
+          print("V0.1.1 source patch complete")
+          PY
+
+      - name: Compile HTC M8 UEFI
+        run: |
+          cd lk2nd
+
+          make -j4 \
+            TOOLCHAIN_PREFIX=arm-none-eabi- \
+            lk2nd-msm8974
+
+      - name: Verify Boot Image
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+
+          p = Path("build-lk2nd-msm8974/lk2nd.img")
+          data = p.read_bytes()
+
+          assert data[:8] == b"ANDROID!"
+
+          print("Boot image verified")
+          print("Version: V0.1.1")
+          print("Image size:", len(data), "bytes")
+          print("SHA256:", hashlib.sha256(data).hexdigest())
+          PY
+
+      - name: Upload HTC M8 UEFI Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: HTC-M8-UEFI-V0.1.1
+          path: |
+            lk2nd/build-lk2nd-msm8974/lk2nd.img
+            lk2nd/m8-uefi/payload.bin
+            lk2nd/m8-uefi/payload.S
+          if-no-files-found: error
