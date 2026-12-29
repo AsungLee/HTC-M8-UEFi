@@ -1,4 +1,4 @@
-name: HTC M8 UEFI V1.0.0-dev
+name: HTC M8 UEFI V1.0.1-dev
 'on':
   workflow_dispatch: {}
   push:
@@ -1961,11 +1961,52 @@ jobs:
 
         print("V0.2.2 MMU-off prototype installed")
         PY
+    - name: Independent SDCC2 initialization
+      shell: bash
+      run: |
+        python3 - <<'SLOT'
+        from pathlib import Path
+        p=Path('lk2nd/target/msm8974/init.c')
+        s=p.read_text()
+        marker='void *target_mmc_device()'
+        assert s.count(marker)==1
+        s=s.replace(marker, '''
+        /* Run only on explicit SD access. Never replace the eMMC handle. */
+        int m8_probe_slot2(void)
+        {
+            static int state;
+            struct mmc_config_data cfg = {0};
+            struct mmc_device *card;
+            if (state) return state;
+            if (!dev || dev->config.slot != 1) return -2;
+            cfg.slot = 2;
+            cfg.bus_width = DATA_BUS_WIDTH_4BIT;
+            cfg.max_clk_rate = MMC_CLK_50MHZ;
+            cfg.sdhc_base = mmc_sdhci_base[1];
+            cfg.pwrctl_base = mmc_sdc_base[1];
+            cfg.pwr_irq = mmc_sdc_pwrctl_irq[1];
+            state = -1;
+            card = mmc_init(&cfg);
+            if (card) state = 1;
+            return state;
+        }
+
+        ''' + marker,1)
+        p.write_text(s)
+        p=Path('lk2nd/platform/msm_shared/mmc_sdhci.c')
+        s=p.read_text()
+        assert s.count('event_t sdhc_event;')==1
+        s=s.replace('event_t sdhc_event;', 'static event_t slot_events[4];\n\tevent_t *persistent_event;')
+        s=s.replace('event_init(&sdhc_event, false, EVENT_FLAG_AUTOUNSIGNAL);','if (cfg->slot < 1 || cfg->slot > 4) return 1;\n\tpersistent_event = &slot_events[cfg->slot - 1];\n\tevent_init(persistent_event, false, EVENT_FLAG_AUTOUNSIGNAL);')
+        assert s.count('= &sdhc_event;')==2
+        s=s.replace('= &sdhc_event;', '= persistent_event;')
+        p.write_text(s)
+        SLOT
     - name: Add RAM-only native UEFI handoff
       shell: bash
       run: |
         cat > m8_handoff.c <<'M8_SOURCE_EOF'
-        /* HTC M8 V1.0.0-dev: only a RAM handoff; nothing is written to storage. */
+        /* HTC M8 V1.0.1-dev: only a RAM handoff; nothing is written to storage. */
         #define M8_RAM_START 0x14000000U
         #define M8_RAM_END   0x18000000U
         #define M8_FD_BYTES  0x00200000U
@@ -2079,6 +2120,7 @@ jobs:
                (rd16(dst+pe+4)!=0x1c2 && rd16(dst+pe+4)!=0x1c4))return "Expected ARM32 EFI application";
             return NULL;
         }
+        extern int m8_probe_slot2(void);
         static int m8sd(void){
             char name[32];unsigned len=0;const char *err;
             unsigned *meta=(unsigned *)0x14200000;
@@ -2088,7 +2130,24 @@ jobs:
             snprintf(name,sizeof(name),"hd%d",(int)FS_BOOT_DEV_SDCARD);
             fastboot_info(name);
             sddev=bio_open(name);
-            if(!sddev){fastboot_fail("SD device not registered");return 0;}
+            if(!sddev){
+                int rc;
+                fastboot_info("hd2 absent: probing SDCC2 4-bit");
+                rc=m8_probe_slot2();
+                if(rc==-2){fastboot_fail("Unexpected primary MMC slot");return 0;}
+                if(rc!=1){fastboot_fail("SDCC2 init failed; reboot before retry");return 0;}
+                fastboot_info("SDCC2 card init OK");
+                sddev=bio_open(name);
+                if(!sddev){fastboot_fail("SDCC2 ready but hd2 not registered");return 0;}
+            }
+            m8_print_register("SD block size",sddev->block_size);
+            m8_print_register("SD sector count",sddev->block_count);
+            if(sddev->block_size!=512 || !sddev->block_count){
+                bio_close(sddev);fastboot_fail("Invalid SD geometry");return 0;
+            }
+            part=0;span=sddev->block_count;
+            if(!sector(0)){bio_close(sddev);fastboot_fail("SDCC2 sector 0 read failed");return 0;}
+            fastboot_info("SD sector 0 read OK");
             err=readboot(dst,&len);bio_close(sddev);
             if(err){fastboot_fail(err);return 0;}
             meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385344;
@@ -2103,7 +2162,7 @@ jobs:
         static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
         {
             struct fbcon_config *fb = fbcon_display();
-            fastboot_info("HTC M8 UEFI V1.0.0-dev / RAM-only");
+            fastboot_info("HTC M8 UEFI V1.0.1-dev / RAM-only");
             fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
             fastboot_info("Arena: 0x14000000..0x17ffffff");
             fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
@@ -2135,7 +2194,7 @@ jobs:
                 start > 0xffffffffU - sz ||
                 (start < M8_RAM_END && start + sz > M8_RAM_START) ||
                 !m8_identity_range(start, start + sz)) {
-                fastboot_fail("Stage the exact V1.0.0-dev FD first"); return;
+                fastboot_fail("Stage the exact V1.0.1-dev FD first"); return;
             }
             if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
                 memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
@@ -2177,10 +2236,10 @@ jobs:
         assert marker in s
         s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-start", cmd_oem_m8_start},',1)
         s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
-        s=s.replace('Version: V0.2.2','Version: V1.0.0-dev')
+        s=s.replace('Version: V0.2.2','Version: V1.0.1-dev')
         p.write_text(s)
         M8PY
-    - name: Compile LK2nd V1.0.0-dev
+    - name: Compile LK2nd V1.0.1-dev
       shell: bash
       run: |
         cd lk2nd
@@ -2197,7 +2256,7 @@ jobs:
         cp m8_handoff.c output/
         cp fd_crc.txt output/
         cat > output/README.txt <<'M8EOF'
-        HTC M8 UEFI V1.0.0-dev -- native ARM32 EDK2 RAM prototype
+        HTC M8 UEFI V1.0.1-dev -- native ARM32 EDK2 RAM prototype
         Experimental; successful build does not mean successful hardware execution.
         Do not flash M8_UEFI.fd, QEMU_EFI.fd, or any stock NBH.
         Start LK2nd using your already verified non-permanent boot method.
@@ -2217,9 +2276,9 @@ jobs:
         Do not mistake staged image checksum for signature verification.
         M8EOF
         (cd output && sha256sum lk2nd.img M8_UEFI.fd > SHA256SUMS.txt)
-    - name: Upload V1.0.0-dev native prototype
+    - name: Upload V1.0.1-dev native prototype
       uses: actions/upload-artifact@v4
       with:
-        name: HTC-M8-UEFI-V1.0.0-dev
+        name: HTC-M8-UEFI-V1.0.1-dev
         path: output/
         if-no-files-found: error
