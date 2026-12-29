@@ -1,0 +1,275 @@
+
+name: HTC M8 UEFI V0.1.0
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:buster
+
+    steps:
+      - name: Install dependencies
+        run: |
+          printf '%s\n' \
+            'deb http://archive.debian.org/debian buster main' \
+            'deb http://archive.debian.org/debian-security buster/updates main' \
+            > /etc/apt/sources.list
+
+          apt-get -o Acquire::Check-Valid-Until=false update
+
+          apt-get install -y \
+            git \
+            ca-certificates \
+            gcc \
+            libc6-dev \
+            gcc-arm-none-eabi \
+            device-tree-compiler \
+            libfdt-dev \
+            make \
+            python3
+
+      - name: Download LK2nd 0.16.0
+        run: |
+          git clone --depth 1 --branch 0.16.0 \
+            https://github.com/msm8916-mainline/lk2nd.git
+
+      - name: Fix HTC M8 Device Matching
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("lk2nd/lk2nd-device.c")
+          s = p.read_text()
+
+          old = "static int lk2nd_find_device_offset(const void *fdt)\n{\n\tint offset;"
+
+          new = old + """
+              offset = fdt_node_offset_by_compatible(
+                  fdt, -1, "htc,m8");
+
+              if (offset >= 0)
+                  return offset;
+          """
+
+          assert old in s, "Device patch target not found"
+
+          p.write_text(s.replace(old, new, 1))
+
+          print("HTC M8 device matching patch applied")
+          PY
+
+      - name: Fix HTC M8 GPIO Keys
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          p = Path("lk2nd/target_keys_lk2nd.c")
+          s = p.read_text()
+
+          old = "udelay(10000);"
+
+          new = """
+              gpio_tlmm_config(
+                  27, 0, GPIO_INPUT,
+                  GPIO_PULL_UP, GPIO_2MA, GPIO_ENABLE);
+
+              gpio_tlmm_config(
+                  28, 0, GPIO_INPUT,
+                  GPIO_PULL_UP, GPIO_2MA, GPIO_ENABLE);
+
+              udelay(10000);
+          """
+
+          assert old in s, "GPIO init target not found"
+
+          s = s.replace(old, new, 1)
+
+          s, n = re.subn(
+              r'int\s+target_volume_up\s*\(\s*\)\s*\{[^}]*\}',
+              """int target_volume_up()
+          {
+              return gpio_status(28) == 0;
+          }""",
+              s,
+              count=1
+          )
+
+          assert n == 1, "Volume UP patch failed"
+
+          s, n = re.subn(
+              r'int\s+target_volume_down\s*\(\s*\)\s*\{[^}]*\}',
+              """int target_volume_down()
+          {
+              return gpio_status(27) == 0;
+          }""",
+              s,
+              count=1
+          )
+
+          assert n == 1, "Volume DOWN patch failed"
+
+          p.write_text(s)
+
+          print("HTC M8 GPIO patch applied")
+          PY
+
+      - name: Fix USB ChipIdea Controller
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("target/msm8974/init.c")
+          s = p.read_text()
+
+          old = "const char * target_usb_controller()\n{"
+
+          new = old + '\n\treturn "ci";\n'
+
+          assert old in s, "USB controller patch target not found"
+
+          p.write_text(s.replace(old, new, 1))
+
+          print("ChipIdea USB controller enabled")
+          PY
+
+      - name: UEFI Framebuffer Module V0.1.0
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("app/aboot/aboot.c")
+          s = p.read_text()
+
+          marker = "void aboot_fastboot_register_commands(void)"
+
+          code = r'''
+          static void cmd_oem_uefi_info(
+              const char *arg,
+              void *data,
+              unsigned sz)
+          {
+              struct fbcon_config *fb = fbcon_display();
+              char buf[64];
+
+              if (!fb) {
+                  fastboot_fail("Framebuffer unavailable");
+                  return;
+              }
+
+              fastboot_info("==========================");
+              fastboot_info("HTC M8 UEFI PROJECT");
+              fastboot_info("Version: V0.1.0");
+              fastboot_info("Architecture: ARM32");
+              fastboot_info("Platform: MSM8974");
+              fastboot_info("==========================");
+
+              snprintf(buf, sizeof(buf),
+                  "FB base: %p", fb->base);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Width: %u", fb->width);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Height: %u", fb->height);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Stride pixels: %u", fb->stride);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Stride bytes: %u",
+                  fb->stride * (fb->bpp / 8));
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "BPP: %u", fb->bpp);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Format: %u", fb->format);
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Framebuffer bytes: %u",
+                  fb->stride * fb->height * (fb->bpp / 8));
+              fastboot_info(buf);
+
+              snprintf(buf, sizeof(buf),
+                  "Refresh callback: %p",
+                  (void *)fb->update_start);
+              fastboot_info(buf);
+
+              fastboot_info("==========================");
+              fastboot_okay("");
+          }
+
+          '''
+
+          assert marker in s, "Fastboot registration not found"
+
+          s = s.replace(marker, code + marker, 1)
+
+          marker = '{"boot", cmd_boot},'
+
+          assert marker in s, "Boot command not found"
+
+          s = s.replace(
+              marker,
+              marker + '\n{"oem uefi-info", cmd_oem_uefi_info},',
+              1
+          )
+
+          p.write_text(s)
+
+          print("UEFI Framebuffer module installed")
+          PY
+
+      - name: Compile HTC M8 UEFI
+        run: |
+          cd lk2nd
+
+          make -j4 \
+            TOOLCHAIN_PREFIX=arm-none-eabi- \
+            lk2nd-msm8974
+
+      - name: Verify Boot Image
+        run: |
+          cd lk2nd
+
+          ls -lh build-lk2nd-msm8974/lk2nd.img
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+
+          p = Path("build-lk2nd-msm8974/lk2nd.img")
+          data = p.read_bytes()
+
+          assert data[:8] == b"ANDROID!", "Invalid boot image"
+
+          print("Boot image verified")
+          print("Version: V0.1.0")
+          print("Image size:", len(data), "bytes")
+          print("SHA256:", hashlib.sha256(data).hexdigest())
+          PY
+
+      - name: Upload HTC M8 UEFI Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: HTC-M8-UEFI-V0.1.0
+          path: lk2nd/build-lk2nd-msm8974/lk2nd.img
+          if-no-files-found: error
