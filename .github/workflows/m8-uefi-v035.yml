@@ -491,7 +491,7 @@ jobs:
         cp edk2/Build/M8/RELEASE_GCC5/FV/M8_UEFI.fd output/M8_UEFI.fd
         python3 - <<'M8PY'
         from pathlib import Path
-        import struct, zlib, hashlib
+        import struct, zlib, hashlib, uuid
         p = Path('output/M8_UEFI.fd')
         b = p.read_bytes()
         assert len(b) == 0x200000, len(b)
@@ -499,16 +499,46 @@ jobs:
         assert b[0x1028:0x102c] == b'_FVH'
         assert struct.unpack_from('<Q', b, 0x1020)[0] == 0x1ff000
         op, = struct.unpack_from('<I', b, 0x1000)
-        assert op >> 24 == 0xea, 'FV entry is not A32 unconditional branch'
+        assert op >> 24 in (0xea, 0xeb), 'FV entry is not A32 B/BL: %08x' % op
         imm = op & 0xffffff
         if imm & 0x800000: imm -= 0x1000000
         dst = 0x1008 + imm * 4
         assert 0x1000 < dst < len(b), 'SEC entry outside FV'
+        # Verify the GenFv reset vector reaches the actual SEC TE entry, not padding.
+        guid = uuid.UUID('35201062-7e8f-459e-9dca-32c62c08fa02').bytes_le
+        ffs = b.find(guid, 0x1000)
+        assert ffs >= 0 and b[ffs+18] == 3, 'SEC FFS missing'
+        end = ffs + int.from_bytes(b[ffs+20:ffs+23], 'little')
+        sec = ffs + 24
+        while sec + 4 < end:
+            n = int.from_bytes(b[sec:sec+3], 'little')
+            assert n >= 4 and sec+n <= end
+            if b[sec+3] == 0x12: break
+            sec = (sec+n+3) & ~3
+        else: raise AssertionError('SEC TE section missing')
+        te = sec+4
+        assert b[te:te+2] == b'VZ'
+        machine, = struct.unpack_from('<H', b, te+2)
+        assert machine in (0x1c0, 0x1c2, 0x1c4)
+        stripped, entry = struct.unpack_from('<HI', b, te+6)
+        assert dst == te + 40 - stripped + entry, (hex(dst), hex(te+40-stripped+entry))
+        assert te <= dst < sec+n
         crc = zlib.crc32(b) & 0xffffffff
         Path('fd_crc.txt').write_text('0x%08x' % crc)
         print('FD entry offset:', hex(dst), 'CRC32:', hex(crc), 'SHA256:', hashlib.sha256(b).hexdigest())
         M8PY
-        arm-none-eabi-objdump -f edk2/Build/M8/RELEASE_GCC5/ARM/DxeCore.efi
+        python3 - <<'M8PE'
+        from pathlib import Path
+        import struct
+        for name in ('DxeCore', 'M8Gop'):
+            p = Path('edk2/Build/M8/RELEASE_GCC5/ARM') / (name + '.efi')
+            b = p.read_bytes()
+            pe, = struct.unpack_from('<I', b, 0x3c)
+            assert b[pe:pe+4] == bytes([80,69,0,0])
+            machine, = struct.unpack_from('<H', b, pe+4)
+            assert machine in (0x1c0, 0x1c2, 0x1c4), hex(machine)
+            print(name, 'ARM PE machine:', hex(machine))
+        M8PE
     - name: Download LK2nd 0.16.0
       shell: bash
       run: |
