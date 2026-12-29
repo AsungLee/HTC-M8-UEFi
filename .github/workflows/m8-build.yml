@@ -1,0 +1,33 @@
+
+name: HTC M8 Build V0.0.1
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Compile LK2nd ARM32
+        run: |
+          mkdir -p output
+          docker run --rm \
+            -v "$PWD/output:/output" \
+            debian:buster bash -ec '
+              echo "deb http://archive.debian.org/debian buster main" > /etc/apt/sources.list
+              apt-get -o Acquire::Check-Valid-Until=false update
+              apt-get install -y git ca-certificates gcc gcc-arm-none-eabi device-tree-compiler libfdt-dev make python3
+              git clone --depth 1 --branch 0.16.0 https://github.com/msm8916-mainline/lk2nd.git
+              cd lk2nd
+              make -j4 TOOLCHAIN_PREFIX=arm-none-eabi- lk2nd-msm8974
+              find build-lk2nd-msm8974 -name "*.img" -exec cp {} /output/ \;
+              ls -lh /output
+            '
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: HTC-M8-V0.0.1
+          path: output/*.img
+          if-no-files-found: error
