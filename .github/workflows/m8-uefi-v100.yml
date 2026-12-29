@@ -1,4 +1,4 @@
-name: HTC M8 UEFI V1.1.0-dev
+name: HTC M8 UEFI V1.1.1-dev
 'on':
   workflow_dispatch: {}
   push:
@@ -295,7 +295,7 @@ jobs:
           UINTN I,N=4,Z=0;
           CHAR16 *Exit=NULL;
           UINT32 Sig=0;
-          Line("HTC M8 V1.1.0",M[0]);
+          Line("HTC M8 V1.1.1",M[0]);
           if(M[0]!=0x4d385345||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
           for(I=0;I<2;I++){
             UINT32 Sum=~0U;UINTN J,K;
@@ -376,7 +376,7 @@ jobs:
           BASE_NAME = M8Gop
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa03
           MODULE_TYPE = DXE_DRIVER
-          VERSION_STRING = 1.1.0
+          VERSION_STRING = 1.1.1
           ENTRY_POINT = M8GopEntry
         [Sources]
           Gop.c
@@ -577,7 +577,7 @@ jobs:
         [Defines]
           PLATFORM_NAME = HTC_M8_UEFI
           PLATFORM_GUID = 35201062-7e8f-459e-9dca-32c62c08fa04
-          PLATFORM_VERSION = 1.0.0
+          PLATFORM_VERSION = 1.1.1
           DSC_SPECIFICATION = 0x00010005
           OUTPUT_DIRECTORY = Build/M8
           SUPPORTED_ARCHITECTURES = ARM
@@ -2294,7 +2294,7 @@ jobs:
       shell: bash
       run: |
         cat > m8_handoff.c <<'M8_SOURCE_EOF'
-        /* HTC M8 V1.1.0-dev: only a RAM handoff; nothing is written to storage. */
+        /* HTC M8 V1.1.1-dev: only a RAM handoff; nothing is written to storage. */
         #define M8_RAM_START 0x14000000U
         #define M8_RAM_END   0x18000000U
         #define M8_FD_BYTES  0x00200000U
@@ -2370,15 +2370,48 @@ jobs:
             if(!sector(fatstart+c/128))return 0;
             return rd32(secbuf+(c%128)*4)&0xfffffff;
         }
+        /* All requested components fit one VFAT slot (13 UTF-16 units). */
+        static int lfn_match(const unsigned char *p,const char *target){
+            static const unsigned char offsets[]={1,3,5,7,9,14,16,18,20,22,24,28,30};
+            unsigned i;
+            if(!target || p[0]!=0x41 || p[12] || rd16(p+26))return 0;
+            for(i=0;i<13;i++){
+                unsigned u=rd16(p+offsets[i]),v=(unsigned char)target[i];
+                if(!v)return !u;
+                if(u>='a' && u<='z')u-=32;
+                if(u!=v)return 0;
+            }
+            return 0;
+        }
+        static unsigned alias_sum(const unsigned char *p){
+            unsigned i,s=0;
+            for(i=0;i<11;i++)s=(((s&1)<<7)+(s>>1)+p[i])&255;
+            return s;
+        }
+        static int dir_error;
         static unsigned lookup8(unsigned dir,const char *name,int folder,unsigned *len){
-            unsigned i,j,k;
+            unsigned i,j,k,expected=256,has_lfn=0;
+            int ms=!memcmp(name,"MICROS~1   ",11);
+            const char *target=ms?"MICROSOFT":!memcmp(name,"BOOT       ",11)?"BOOT":!memcmp(name,"BCD        ",11)?"BCD":NULL;
+            dir_error=0;
             for(k=0;k<128 && validcl(dir);k++,dir=nextcl(dir)){
                 for(i=0;i<spc;i++){
-                    if(!sector(datafirst+(dir-2)*spc+i))return 0;
+                    if(!sector(datafirst+(dir-2)*spc+i)){dir_error=1;return 0;}
                     for(j=0;j<512;j+=32){
                         unsigned char *p=secbuf+j;
                         if(!*p)return 0;
-                        if(*p==229 || (p[11]&8) || !!(p[11]&16)!=folder || memcmp(p,name,11))continue;
+                        int match;
+                        if(*p==229){expected=256;has_lfn=0;continue;}
+                        if(p[11]==15){
+                            expected=lfn_match(p,target)?p[13]:256;
+                            has_lfn=1;
+                            continue;
+                        }
+                        match=expected==alias_sum(p);
+                        if(!match && (!ms || !has_lfn))
+                            match=!memcmp(p,name,11) || (ms && !memcmp(p,"MICROSOF   ",11));
+                        expected=256;has_lfn=0;
+                        if(!match || (p[11]&8) || !!(p[11]&16)!=folder)continue;
                         *len=rd32(p+28);
                         return (rd16(p+20)<<16)|rd16(p+26);
                     }
@@ -2432,10 +2465,21 @@ jobs:
             unsigned c,n=0;
             unsigned char *p=(unsigned char *)0x14400000;
             c=lookup8(efidir,"MICROS~1   ",1,&n);
-            if(!c)c=lookup8(efidir,"MICROSOF   ",1,&n);
+            if(!validcl(c))return dir_error?"EFI directory read failed":"EFI/Microsoft not found";
+            m8_print_register("Microsoft cluster",c);
             c=lookup8(c,"BOOT       ",1,&n);
+            if(!validcl(c))return dir_error?"Microsoft directory read failed":"Microsoft/Boot not found";
+            m8_print_register("Microsoft Boot cluster",c);
             c=lookup8(c,"BCD        ",0,&n);
-            if(!validcl(c)||n<4096||copyfile(c,p,n)||memcmp(p,"regf",4))return "BCD absent/invalid; check Microsoft alias";
+            if(!validcl(c))return dir_error?"Boot directory read failed":"BCD entry absent or invalid cluster";
+            m8_print_register("BCD file size",n);
+            if(n<4096 || n>0x1ff000)return "BCD size invalid";
+            {
+                const char *err=copyfile(c,p,n);
+                if(err)return err;
+            }
+            m8_print_register("BCD header",rd32(p));
+            if(memcmp(p,"regf",4))return "BCD missing regf header";
             meta[3]=n;meta[4]=m8_crc32(p,n);meta[5]=span;
             m8_print_register("BCD bytes",n);
             m8_print_register("BCD CRC32",meta[4]);
@@ -2483,7 +2527,7 @@ jobs:
         static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
         {
             struct fbcon_config *fb = fbcon_display();
-            fastboot_info("HTC M8 UEFI V1.1.0-dev / RAM-only");
+            fastboot_info("HTC M8 UEFI V1.1.1-dev / RAM-only");
             fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
             fastboot_info("Arena: 0x14000000..0x17ffffff");
             fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
@@ -2515,7 +2559,7 @@ jobs:
                 start > 0xffffffffU - sz ||
                 (start < M8_RAM_END && start + sz > M8_RAM_START) ||
                 !m8_identity_range(start, start + sz)) {
-                fastboot_fail("Stage the exact V1.1.0-dev FD first"); return;
+                fastboot_fail("Stage the exact V1.1.1-dev FD first"); return;
             }
             if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
                 memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
@@ -2557,10 +2601,10 @@ jobs:
         assert marker in s
         s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-start", cmd_oem_m8_start},',1)
         s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
-        s=s.replace('Version: V0.2.2','Version: V1.1.0-dev')
+        s=s.replace('Version: V0.2.2','Version: V1.1.1-dev')
         p.write_text(s)
         M8PY
-    - name: Compile LK2nd V1.1.0-dev
+    - name: Compile LK2nd V1.1.1-dev
       shell: bash
       run: |
         cd lk2nd
@@ -2577,7 +2621,7 @@ jobs:
         cp m8_handoff.c output/
         cp fd_crc.txt output/
         cat > output/README.txt <<'M8EOF'
-        HTC M8 UEFI V1.1.0-dev -- native ARM32 EDK2 RAM prototype
+        HTC M8 UEFI V1.1.1-dev -- native ARM32 EDK2 RAM prototype
         Experimental; successful build does not mean successful hardware execution.
         Do not flash M8_UEFI.fd, QEMU_EFI.fd, or any stock NBH.
         Start LK2nd using your already verified non-permanent boot method.
@@ -2597,9 +2641,9 @@ jobs:
         Do not mistake staged image checksum for signature verification.
         M8EOF
         (cd output && sha256sum lk2nd.img M8_UEFI.fd > SHA256SUMS.txt)
-    - name: Upload V1.1.0-dev native prototype
+    - name: Upload V1.1.1-dev native prototype
       uses: actions/upload-artifact@v4
       with:
-        name: HTC-M8-UEFI-V1.1.0-dev
+        name: HTC-M8-UEFI-V1.1.1-dev
         path: output/
         if-no-files-found: error
