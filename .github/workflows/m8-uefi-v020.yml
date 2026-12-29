@@ -1,0 +1,473 @@
+
+name: HTC M8 UEFI V0.2.0
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:buster
+
+    steps:
+      - name: Install dependencies
+        run: |
+          printf '%s\n' \
+            'deb http://archive.debian.org/debian buster main' \
+            'deb http://archive.debian.org/debian-security buster/updates main' \
+            > /etc/apt/sources.list
+
+          apt-get -o Acquire::Check-Valid-Until=false update
+
+          apt-get install -y \
+            git \
+            ca-certificates \
+            gcc \
+            libc6-dev \
+            gcc-arm-none-eabi \
+            device-tree-compiler \
+            libfdt-dev \
+            make \
+            python3 \
+            python3-yaml
+
+      - name: Download LK2nd and Previous Workflow
+        run: |
+          git clone --depth 1 --branch 0.16.0 \
+            https://github.com/msm8916-mainline/lk2nd.git
+
+          git clone --depth 1 --branch main \
+            https://github.com/AsungLee/HTC-M8-UEFi.git \
+            previous
+
+      - name: Restore V0.1.2 Features
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import yaml
+          import subprocess
+
+          workflow = Path(
+              "previous/.github/workflows/m8-uefi-v012.yml"
+          )
+
+          assert workflow.exists(), "V0.1.2 workflow missing"
+
+          config = yaml.safe_load(workflow.read_text())
+
+          steps = config["jobs"]["build"]["steps"]
+
+          prefixes = (
+              "Fix HTC M8 Device",
+              "Fix HTC M8 GPIO",
+              "Fix USB",
+              "Build ARM32",
+              "Integrate UEFI"
+          )
+
+          selected = [
+              step for step in steps
+              if step.get("name", "").startswith(prefixes)
+          ]
+
+          assert len(selected) == 5, "Unexpected workflow layout"
+
+          for step in selected:
+              print("Restoring:", step["name"], flush=True)
+
+              subprocess.run(
+                  ["/bin/bash", "-e", "-c", step["run"]],
+                  check=True
+              )
+
+          print("V0.1.2 features restored")
+          PY
+
+      - name: Add CPU Environment Prototype V0.2.0
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("app/aboot/aboot.c")
+          s = p.read_text()
+
+          code = r'''
+
+          /*
+           * HTC M8 CPU Environment Prototype
+           * Version V0.2.0
+           */
+
+          static unsigned char m8_private_stack[16384]
+              __attribute__((aligned(64)));
+
+          extern unsigned int m8_stack_probe(
+              void *stack_top,
+              unsigned int *results);
+
+          __asm__(
+              ".pushsection .text.m8stack,\"ax\",%progbits\n"
+              ".arm\n"
+              ".balign 4\n"
+              ".global m8_stack_probe\n"
+              ".type m8_stack_probe,%function\n"
+
+              "m8_stack_probe:\n"
+              "push {r4-r8, lr}\n"
+              "mov r4, sp\n"
+              "mov r5, r1\n"
+
+              "mrs r6, cpsr\n"
+              "str r6, [r5, #0]\n"
+              "str r4, [r5, #4]\n"
+
+              "bic r0, r0, #7\n"
+              "mov sp, r0\n"
+              "mov r7, sp\n"
+              "str r7, [r5, #8]\n"
+
+              "movw r2, #0x5678\n"
+              "movt r2, #0x1234\n"
+              "push {r2}\n"
+              "pop {r3}\n"
+              "str r3, [r5, #12]\n"
+
+              "mov sp, r4\n"
+              "mov r2, sp\n"
+              "str r2, [r5, #16]\n"
+
+              "movw r0, #0x0200\n"
+              "movt r0, #0x4d38\n"
+              "pop {r4-r8, pc}\n"
+
+              ".size m8_stack_probe, .-m8_stack_probe\n"
+              ".popsection\n"
+          );
+
+          static unsigned int m8_read_cpsr(void)
+          {
+              unsigned int value;
+              __asm__ volatile(
+                  "mrs %0, cpsr" : "=r"(value));
+              return value;
+          }
+
+          static unsigned int m8_read_sctlr(void)
+          {
+              unsigned int value;
+              __asm__ volatile(
+                  "mrc p15, 0, %0, c1, c0, 0"
+                  : "=r"(value));
+              return value;
+          }
+
+          static unsigned int m8_read_midr(void)
+          {
+              unsigned int value;
+              __asm__ volatile(
+                  "mrc p15, 0, %0, c0, c0, 0"
+                  : "=r"(value));
+              return value;
+          }
+
+          static unsigned int m8_read_ttbr0(void)
+          {
+              unsigned int value;
+              __asm__ volatile(
+                  "mrc p15, 0, %0, c2, c0, 0"
+                  : "=r"(value));
+              return value;
+          }
+
+          static unsigned int m8_read_ttbr1(void)
+          {
+              unsigned int value;
+              __asm__ volatile(
+                  "mrc p15, 0, %0, c2, c0, 1"
+                  : "=r"(value));
+              return value;
+          }
+
+          static unsigned int m8_read_ttbcr(void)
+          {
+              unsigned int value;
+              __asm__ volatile(
+                  "mrc p15, 0, %0, c2, c0, 2"
+                  : "=r"(value));
+              return value;
+          }
+
+          static unsigned int m8_read_dacr(void)
+          {
+              unsigned int value;
+              __asm__ volatile(
+                  "mrc p15, 0, %0, c3, c0, 0"
+                  : "=r"(value));
+              return value;
+          }
+
+          static unsigned int m8_read_vbar(void)
+          {
+              unsigned int value;
+              __asm__ volatile(
+                  "mrc p15, 0, %0, c12, c0, 0"
+                  : "=r"(value));
+              return value;
+          }
+
+          static void m8_print_register(
+              const char *name,
+              unsigned int value)
+          {
+              char buf[64];
+
+              snprintf(
+                  buf, sizeof(buf),
+                  "%s: 0x%08x",
+                  name, value);
+
+              fastboot_info(buf);
+          }
+
+          static void cmd_oem_cpu_info(
+              const char *arg,
+              void *data,
+              unsigned sz)
+          {
+              unsigned int sctlr = m8_read_sctlr();
+              unsigned int cpsr = m8_read_cpsr();
+
+              fastboot_info("==========================");
+              fastboot_info("HTC M8 CPU ENVIRONMENT");
+              fastboot_info("Version: V0.2.0");
+
+              m8_print_register("MIDR", m8_read_midr());
+              m8_print_register("CPSR", cpsr);
+              m8_print_register("SCTLR", sctlr);
+              m8_print_register("TTBR0", m8_read_ttbr0());
+              m8_print_register("TTBR1", m8_read_ttbr1());
+              m8_print_register("TTBCR", m8_read_ttbcr());
+              m8_print_register("DACR", m8_read_dacr());
+              m8_print_register("VBAR", m8_read_vbar());
+
+              fastboot_info(
+                  sctlr & 1 ?
+                  "MMU: ENABLED" :
+                  "MMU: DISABLED");
+
+              fastboot_info(
+                  sctlr & (1 << 2) ?
+                  "Data Cache: ENABLED" :
+                  "Data Cache: DISABLED");
+
+              fastboot_info(
+                  sctlr & (1 << 12) ?
+                  "Instruction Cache: ENABLED" :
+                  "Instruction Cache: DISABLED");
+
+              fastboot_info(
+                  cpsr & (1 << 7) ?
+                  "IRQ: MASKED" :
+                  "IRQ: ENABLED");
+
+              fastboot_info(
+                  cpsr & (1 << 6) ?
+                  "FIQ: MASKED" :
+                  "FIQ: ENABLED");
+
+              m8_print_register(
+                  "CPU mode", cpsr & 0x1f);
+
+              fastboot_info("==========================");
+              fastboot_okay("");
+          }
+
+          static void cmd_oem_stack_test(
+              const char *arg,
+              void *data,
+              unsigned sz)
+          {
+              unsigned int result[5] = {0};
+              unsigned int ret;
+              unsigned int base;
+              unsigned int top;
+              unsigned int before;
+              unsigned int after;
+
+              base = (unsigned int)m8_private_stack;
+              top = base + sizeof(m8_private_stack);
+
+              fastboot_info("==========================");
+              fastboot_info("HTC M8 PRIVATE STACK TEST");
+              fastboot_info("Stack size: 16384 bytes");
+
+              m8_print_register("Stack base", base);
+              m8_print_register("Stack top", top);
+
+              before = m8_read_cpsr();
+
+              ret = m8_stack_probe(
+                  (void *)top,
+                  result);
+
+              after = m8_read_cpsr();
+
+              m8_print_register("Entry CPSR", result[0]);
+              m8_print_register("Original SP", result[1]);
+              m8_print_register("Private SP", result[2]);
+              m8_print_register("Stack value", result[3]);
+              m8_print_register("Restored SP", result[4]);
+              m8_print_register("Return value", ret);
+
+              if (ret != 0x4d380200 ||
+                  result[2] != (top & ~7U) ||
+                  result[3] != 0x12345678 ||
+                  result[1] != result[4] ||
+                  ((before ^ after) & 0xff)) {
+                  fastboot_fail("Private stack test failed");
+                  return;
+              }
+
+              fastboot_info("Private stack switch: PASS");
+              fastboot_info("Stack read/write: PASS");
+              fastboot_info("Original stack restore: PASS");
+              fastboot_info("Return to LK2nd: PASS");
+              fastboot_info("==========================");
+
+              fastboot_okay("");
+          }
+
+          static void cmd_oem_handoff_test(
+              const char *arg,
+              void *data,
+              unsigned sz)
+          {
+              unsigned int before;
+              unsigned int after;
+              unsigned int control_before;
+              unsigned int control_after;
+
+              fastboot_info("==========================");
+              fastboot_info("HTC M8 CPU HANDOFF PROBE");
+
+              before = m8_read_cpsr();
+              control_before = m8_read_sctlr();
+
+              /*
+               * Mask IRQ/FIQ temporarily.
+               * Execute barriers.
+               * Restore the original interrupt masks.
+               * MMU and cache configuration remain unchanged.
+               */
+
+              __asm__ volatile(
+                  "cpsid if\n"
+                  "dsb sy\n"
+                  "isb sy\n"
+                  "msr cpsr_c, %0\n"
+                  "isb sy\n"
+                  :
+                  : "r"(before)
+                  : "memory", "cc"
+              );
+
+              after = m8_read_cpsr();
+              control_after = m8_read_sctlr();
+
+              m8_print_register("CPSR before", before);
+              m8_print_register("CPSR after", after);
+
+              m8_print_register(
+                  "SCTLR before", control_before);
+
+              m8_print_register(
+                  "SCTLR after", control_after);
+
+              if (((before ^ after) & 0xff) ||
+                  control_before != control_after) {
+                  fastboot_fail("CPU state mismatch");
+                  return;
+              }
+
+              fastboot_info("CPU barrier execution: PASS");
+              fastboot_info("Interrupt state restore: PASS");
+              fastboot_info("MMU state preserved: PASS");
+              fastboot_info("Return to LK2nd: PASS");
+              fastboot_info("==========================");
+
+              fastboot_okay("");
+          }
+
+          '''
+
+          marker = "void aboot_fastboot_register_commands(void)"
+
+          assert marker in s
+
+          s = s.replace(
+              marker,
+              code + "\n" + marker,
+              1
+          )
+
+          marker = '{"boot", cmd_boot},'
+
+          assert marker in s
+
+          s = s.replace(
+              marker,
+              marker +
+              '\n{"oem cpu-info", cmd_oem_cpu_info},' +
+              '\n{"oem stack-test", cmd_oem_stack_test},' +
+              '\n{"oem handoff-test", cmd_oem_handoff_test},',
+              1
+          )
+
+          s = s.replace(
+              'fastboot_info("Version: V0.1.2");',
+              'fastboot_info("Version: V0.2.0");'
+          )
+
+          p.write_text(s)
+
+          print("CPU register reader installed")
+          print("Private stack probe installed")
+          print("CPU handoff probe installed")
+          print("V0.2.0 source patch complete")
+          PY
+
+      - name: Compile HTC M8 UEFI V0.2.0
+        run: |
+          cd lk2nd
+
+          make -j4 \
+            TOOLCHAIN_PREFIX=arm-none-eabi- \
+            lk2nd-msm8974
+
+      - name: Verify Boot Image
+        run: |
+          cd lk2nd
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+
+          p = Path("build-lk2nd-msm8974/lk2nd.img")
+          data = p.read_bytes()
+
+          assert data[:8] == b"ANDROID!"
+
+          print("Boot image verified")
+          print("Version: V0.2.0")
+          print("Image size:", len(data), "bytes")
+          print("SHA256:", hashlib.sha256(data).hexdigest())
+          PY
+
+      - name: Upload HTC M8 UEFI Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: HTC-M8-UEFI-V0.2.0
+          path: lk2nd/build-lk2nd-msm8974/lk2nd.img
+          if-no-files-found: error
