@@ -1,0 +1,34 @@
+name: HTC M8 Legacy V0.0.1
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:buster
+
+    steps:
+      - name: Install dependencies
+        run: |
+          echo "deb http://archive.debian.org/debian buster main" > /etc/apt/sources.list
+          apt-get -o Acquire::Check-Valid-Until=false update
+          apt-get install -y git ca-certificates gcc gcc-arm-none-eabi device-tree-compiler libfdt-dev make python3
+
+      - name: Download LK2nd 0.16.0
+        run: |
+          git clone --depth 1 --branch 0.16.0 https://github.com/msm8916-mainline/lk2nd.git
+          cd lk2nd
+          git describe --tags --always
+
+      - name: Compile
+        run: |
+          cd lk2nd
+          make -j4 TOOLCHAIN_PREFIX=arm-none-eabi- lk2nd-msm8974
+
+      - name: Upload IMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: HTC-M8-Legacy-V0.0.1
+          path: lk2nd/build-lk2nd-msm8974/lk2nd.img
+          if-no-files-found: error
