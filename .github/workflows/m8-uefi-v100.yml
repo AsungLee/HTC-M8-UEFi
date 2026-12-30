@@ -258,7 +258,7 @@ jobs:
           Line("LAST SERVICE",Last8);Line("LAST ARG",LastArg8);Line("CALL COUNT",Calls8);
           CpuDeadLoop();
         }
-        STATIC SIMPLE_TEXT_OUTPUT_MODE Mode8={1,0,7,0,0,FALSE};
+        STATIC __typeof__(*(((EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *)0)->Mode)) Mode8={1,0,7,0,0,FALSE};
         typedef EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL TXT8;
         STATIC EFI_STATUS EFIAPI Clear8(TXT8 *P){
           UINTN I;
