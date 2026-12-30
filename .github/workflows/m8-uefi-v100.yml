@@ -1,4 +1,4 @@
-name: HTC M8 UEFI V1.5.0-dev
+name: HTC M8 UEFI V1.5.1-dev
 'on':
   workflow_dispatch: {}
   push:
@@ -218,6 +218,50 @@ jobs:
           if(Tags[I]&&Marks[I]){Bcd15++;Field15(10,"BCD SECTORS",Bcd15,TRUE);}
         }
 
+        /* Unthrottled trace. No boot services, allocation or formatting library here. */
+        STATIC UINT32 Serial151,Depth151;
+        STATIC EFI_RUNTIME_SERVICES SavedRt151;
+        STATIC CHAR8 Old151[5][33];
+        STATIC VOID Draw151(UINTN LineNo,CONST CHAR8 *Label,UINT32 V){
+          UINTN I,X,Y;CHAR8 Ch;
+          for(I=0;I<32;I++){
+            if(I<24){Ch=*Label?*Label++:' ';}
+            else Ch="0123456789ABCDEF"[(V>>(4*(31-I)))&15];
+            if(Old151[LineNo][I]==Ch)continue;
+            Old151[LineNo][I]=Ch;
+            for(Y=0;Y<48;Y++)for(X=0;X<32;X++)
+              mFb[(306+50*LineNo+Y)*1080+24+I*32+X]=(Font[(UINT8)Ch&127][Y/4]&(128>>(X/4)))?(I<24?0xffff:0x07ff):0x1082;
+          }
+          __asm__ volatile("dsb sy" ::: "memory");
+        }
+        STATIC VOID Enter151(CONST CHAR8 *Name,UINT32 Arg,UINTN Caller){
+          if(!Active15)return;
+          if(Depth151++!=0)return;
+          Caller&=~(UINTN)1;
+          Draw151(0,Name,++Serial151);
+          Draw151(1,"ARG",Arg);
+          if(Caller>=Base13 && Caller-Base13<Size13)Draw151(2,"CALLER RETURN RVA",Caller-Base13);
+          else Draw151(2,"CALLER RETURN VA",Caller);
+          Draw151(3,"IN CALL",Serial151);
+        }
+        STATIC EFI_STATUS Done151(EFI_STATUS Status){
+          if(Active15&&Depth151&&!--Depth151)Draw151(3,"RETURN STATUS",Status);
+          return Status;
+        }
+        #define ENTER151(N,A) Enter151(N,(UINT32)(A),(UINTN)__builtin_return_address(0))
+        STATIC EFI_STATUS EFIAPI Time151(EFI_TIME *T,EFI_TIME_CAPABILITIES *Cap){
+          ENTER151("RT GET TIME",0);
+          return Done151(SavedRt151.GetTime(T,Cap));
+        }
+        STATIC EFI_STATUS EFIAPI Var151(CHAR16 *Name,EFI_GUID *Guid,UINT32 *Attr,UINTN *Size,VOID *Data){
+          ENTER151("RT GET VARIABLE",Guid?Guid->Data1:0);
+          return Done151(SavedRt151.GetVariable(Name,Guid,Attr,Size,Data));
+        }
+        STATIC EFI_STATUS EFIAPI NextVar151(UINTN *Size,CHAR16 *Name,EFI_GUID *Guid){
+          ENTER151("RT NEXT VARIABLE",0);
+          return Done151(SavedRt151.GetNextVariableName(Size,Name,Guid));
+        }
+
         #include <Protocol/DiskIo.h>
         #include <Protocol/SimpleTextIn.h>
         #define REG14(O) (*(volatile UINT32 *)(UINTN)(0xf98a4900U+(O)))
@@ -244,13 +288,17 @@ jobs:
         STATIC EFI_STATUS EFIAPI ResetKey14(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *P,BOOLEAN X){
           Held15=0;Pending14=0;return EFI_SUCCESS;
         }
-        STATIC EFI_STATUS EFIAPI Key14(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *P,EFI_INPUT_KEY *K){
+        STATIC EFI_STATUS EFIAPI Key14Impl(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *P,EFI_INPUT_KEY *K){
           if(!K)return EFI_INVALID_PARAMETER;
           if(++Keys14==1)Line("CONIN READ",1);
           Poll14();K->ScanCode=Pending14==0x100?0:Pending14;K->UnicodeChar=Pending14==0x100?13:0;
           if(Pending14){Key15=K->UnicodeChar?13:K->ScanCode;Field15(14,"KEY SENT",Key15,TRUE);}
           Pending14=0;
           return (K->ScanCode||K->UnicodeChar)?EFI_SUCCESS:EFI_NOT_READY;
+        }
+        STATIC EFI_STATUS EFIAPI Key14(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *P,EFI_INPUT_KEY *K){
+          ENTER151("READ KEY",Keys14);
+          return Done151(Key14Impl(P,K));
         }
         STATIC VOID EFIAPI Notify14(EFI_EVENT E,VOID *Context){
           Poll14();if(Pending14)gBS->SignalEvent(E);
@@ -279,6 +327,7 @@ jobs:
         STATIC BOOLEAN Sector14(UINT32 Lba,VOID *Buffer){
           UINT32 I,W;
           if(!Live14||Lba>=M[7])return FALSE;
+          if(Active15)Draw151(4,"SD CMD17",Lba);
           for(I=0;I<50000 && (REG14(0x24)&3);I++)MicroSecondDelay(1);
           if(I==50000){Error14=0xe1000000;goto Stop;}
           REG14(0x38)=0;
@@ -295,8 +344,10 @@ jobs:
             W=REG14(32);CopyMem((UINT8 *)Buffer+I*4,&W,4);
           }
           if(!WaitSd14(2))goto Stop;
+          if(Active15)Draw151(4,"SD READ OK",Lba);
           Reads14++;Field15(5,"SD LIVE READS",Reads14,Reads14==1);return TRUE;
         Stop:
+          if(Active15)Draw151(4,"SD FAILED",Error14);
           Live14=FALSE;Field15(4,"SD LIVE",0,TRUE);Field15(8,"SD ERROR",Error14,TRUE);Line("SD STOP",Error14);return FALSE;
         }
         STATIC VOID CheckSd14(VOID){
@@ -320,15 +371,23 @@ jobs:
           if(Calls8<20 || (Calls8 & (Calls8-1))==0)Line(Name,Arg);
           return Calls8;
         }
-        STATIC EFI_STATUS EFIAPI Locate8(EFI_GUID *G,VOID *Reg,VOID **Out){
+        STATIC EFI_STATUS EFIAPI Locate8Impl(EFI_GUID *G,VOID *Reg,VOID **Out){
           Trace8(1,"01 LOCATE",G?G->Data1:0);
           return Saved8.LocateProtocol(G,Reg,Out);
         }
-        STATIC EFI_STATUS EFIAPI Handle8(EFI_HANDLE H,EFI_GUID *G,VOID **Out){
+        STATIC EFI_STATUS EFIAPI Locate8(EFI_GUID *G,VOID *Reg,VOID **Out){
+          ENTER151("LOCATE",G?G->Data1:0);
+          return Done151(Locate8Impl(G,Reg,Out));
+        }
+        STATIC EFI_STATUS EFIAPI Handle8Impl(EFI_HANDLE H,EFI_GUID *G,VOID **Out){
           Trace8(2,"02 HANDLE",G?G->Data1:0);
           return Saved8.HandleProtocol(H,G,Out);
         }
-        STATIC EFI_STATUS EFIAPI Open8(EFI_HANDLE H,EFI_GUID *G,VOID **Out,EFI_HANDLE A,EFI_HANDLE C,UINT32 Attr){
+        STATIC EFI_STATUS EFIAPI Handle8(EFI_HANDLE H,EFI_GUID *G,VOID **Out){
+          ENTER151("HANDLE",G?G->Data1:0);
+          return Done151(Handle8Impl(H,G,Out));
+        }
+        STATIC EFI_STATUS EFIAPI Open8Impl(EFI_HANDLE H,EFI_GUID *G,VOID **Out,EFI_HANDLE A,EFI_HANDLE C,UINT32 Attr){
           OpenH=(UINTN)H;OpenAttr=Attr;OpenGuid=G?G->Data1:0;OpenStatus=0xffffffff;
           Trace8(3,"03 OPEN PROTOCOL",G?G->Data1:0);
           OpenStatus=Saved8.OpenProtocol(H,G,Out,A,C,Attr);
@@ -336,7 +395,11 @@ jobs:
           if(Calls8<20)Line("OPEN STATUS",OpenStatus);
           return OpenStatus;
         }
-        STATIC EFI_STATUS EFIAPI Wait8(UINTN Count,EFI_EVENT *Events,UINTN *Index){
+        STATIC EFI_STATUS EFIAPI Open8(EFI_HANDLE H,EFI_GUID *G,VOID **Out,EFI_HANDLE A,EFI_HANDLE C,UINT32 Attr){
+          ENTER151("OPEN PROTOCOL",G?G->Data1:0);
+          return Done151(Open8Impl(H,G,Out,A,C,Attr));
+        }
+        STATIC EFI_STATUS EFIAPI Wait8Impl(UINTN Count,EFI_EVENT *Events,UINTN *Index){
           Trace8(4,"04 WAIT EVENTS",Count);
           {
             EFI_STATUS S;
@@ -345,7 +408,11 @@ jobs:
             Field15(15,"WAIT RETURN",S,TRUE);return S;
           }
         }
-        STATIC EFI_STATUS EFIAPI Timer8(EFI_EVENT E,EFI_TIMER_DELAY Type,UINT64 When){
+        STATIC EFI_STATUS EFIAPI Wait8(UINTN Count,EFI_EVENT *Events,UINTN *Index){
+          ENTER151("WAIT FOR EVENT",Count);
+          return Done151(Wait8Impl(Count,Events,Index));
+        }
+        STATIC EFI_STATUS EFIAPI Timer8Impl(EFI_EVENT E,EFI_TIMER_DELAY Type,UINT64 When){
           Trace8(5,"05 TIMER 100NS",(UINTN)When);
           {
             EFI_STATUS S=Saved8.SetTimer(E,Type,When);
@@ -353,30 +420,65 @@ jobs:
             Field15(17,"TIMER STATUS",S,Timer15==1);return S;
           }
         }
-        STATIC EFI_STATUS EFIAPI Delay8(UINTN Us){
+        STATIC EFI_STATUS EFIAPI Timer8(EFI_EVENT E,EFI_TIMER_DELAY Type,UINT64 When){
+          ENTER151("SET TIMER",When);
+          return Done151(Timer8Impl(E,Type,When));
+        }
+        STATIC EFI_STATUS EFIAPI Delay8Impl(UINTN Us){
           Trace8(6,"06 STALL US",Us);
           MicroSecondDelay(Us);
           return EFI_SUCCESS;
         }
-        STATIC EFI_STATUS EFIAPI Check8(EFI_EVENT E){
+        STATIC EFI_STATUS EFIAPI Delay8(UINTN Us){
+          ENTER151("STALL US",Us);
+          return Done151(Delay8Impl(Us));
+        }
+        STATIC EFI_STATUS EFIAPI Check8Impl(EFI_EVENT E){
           Trace8(7,"07 CHECK EVENT",(UINTN)E);
           return Saved8.CheckEvent(E);
         }
-        STATIC EFI_STATUS EFIAPI Watch8(UINTN Sec,UINT64 Code,UINTN N,CHAR16 *Text){
+        STATIC EFI_STATUS EFIAPI Check8(EFI_EVENT E){
+          ENTER151("CHECK EVENT",E);
+          return Done151(Check8Impl(E));
+        }
+        STATIC EFI_STATUS EFIAPI Watch8Impl(UINTN Sec,UINT64 Code,UINTN N,CHAR16 *Text){
           Trace8(8,"08 WATCHDOG SEC",Sec);
           return Saved8.SetWatchdogTimer(Sec,Code,N,Text);
         }
-        STATIC EFI_STATUS EFIAPI Load8(BOOLEAN Policy,EFI_HANDLE P,EFI_DEVICE_PATH_PROTOCOL *Path,VOID *Buf,UINTN N,EFI_HANDLE *H){
+        STATIC EFI_STATUS EFIAPI Watch8(UINTN Sec,UINT64 Code,UINTN N,CHAR16 *Text){
+          ENTER151("WATCHDOG",Sec);
+          return Done151(Watch8Impl(Sec,Code,N,Text));
+        }
+        STATIC EFI_STATUS EFIAPI Load8Impl(BOOLEAN Policy,EFI_HANDLE P,EFI_DEVICE_PATH_PROTOCOL *Path,VOID *Buf,UINTN N,EFI_HANDLE *H){
           Trace8(9,"09 LOAD CHILD",N);
           return Saved8.LoadImage(Policy,P,Path,Buf,N,H);
         }
-        STATIC EFI_STATUS EFIAPI Map8(UINTN *N,EFI_MEMORY_DESCRIPTOR *Map,UINTN *Key,UINTN *Size,UINT32 *Ver){
+        STATIC EFI_STATUS EFIAPI Load8(BOOLEAN Policy,EFI_HANDLE P,EFI_DEVICE_PATH_PROTOCOL *Path,VOID *Buf,UINTN N,EFI_HANDLE *H){
+          ENTER151("LOAD IMAGE",N);
+          return Done151(Load8Impl(Policy,P,Path,Buf,N,H));
+        }
+        STATIC EFI_STATUS EFIAPI Map8Impl(UINTN *N,EFI_MEMORY_DESCRIPTOR *Map,UINTN *Key,UINTN *Size,UINT32 *Ver){
           Trace8(10,"0A MEMORY MAP",N?*N:0);
           return Saved8.GetMemoryMap(N,Map,Key,Size,Ver);
         }
-        STATIC EFI_STATUS EFIAPI Leave8(EFI_HANDLE H,UINTN Key){
+        STATIC EFI_STATUS EFIAPI Map8(UINTN *N,EFI_MEMORY_DESCRIPTOR *Map,UINTN *Key,UINTN *Size,UINT32 *Ver){
+          ENTER151("GET MEMORY MAP",0);
+          return Done151(Map8Impl(N,Map,Key,Size,Ver));
+        }
+        STATIC VOID Runtime151(BOOLEAN Install);
+        STATIC EFI_STATUS EFIAPI Leave8Impl(EFI_HANDLE H,UINTN Key){
           Trace8(11,"0B EXIT BOOT",Key);
-          return Saved8.ExitBootServices(H,Key);
+          {
+            EFI_STATUS Status;
+            Runtime151(FALSE);
+            Status=Saved8.ExitBootServices(H,Key);
+            if(EFI_ERROR(Status))Runtime151(TRUE);
+            return Status;
+          }
+        }
+        STATIC EFI_STATUS EFIAPI Leave8(EFI_HANDLE H,UINTN Key){
+          ENTER151("EXIT BOOT SERVICES",Key);
+          return Done151(Leave8Impl(H,Key));
         }
         STATIC VOID Crc8(EFI_TABLE_HEADER *H){
           UINT32 Sum=~0U;UINTN I,J;
@@ -419,7 +521,7 @@ jobs:
           return EFI_SUCCESS;
         }
         STATIC EFI_STATUS EFIAPI Reset8(TXT8 *P,BOOLEAN E){return Clear8(P);}
-        STATIC EFI_STATUS EFIAPI Text8(TXT8 *P,CHAR16 *T){
+        STATIC EFI_STATUS EFIAPI Text8Impl(TXT8 *P,CHAR16 *T){
           UINTN X,Y,C;
           if(!T)return EFI_INVALID_PARAMETER;
           while(*T){
@@ -434,6 +536,10 @@ jobs:
           }
           __asm__ volatile("dsb sy" ::: "memory");
           return EFI_SUCCESS;
+        }
+        STATIC EFI_STATUS EFIAPI Text8(TXT8 *P,CHAR16 *T){
+          ENTER151("TEXT OUTPUT",0);
+          return Done151(Text8Impl(P,T));
         }
         STATIC EFI_STATUS EFIAPI Test8(TXT8 *P,CHAR16 *T){if(!T)return EFI_INVALID_PARAMETER;while(*T)if(*T++>126)return EFI_UNSUPPORTED;return EFI_SUCCESS;}
         STATIC EFI_STATUS EFIAPI Query8(TXT8 *P,UINTN N,UINTN *X,UINTN *Y){if(N)return EFI_UNSUPPORTED;*X=80;*Y=25;return EFI_SUCCESS;}
@@ -465,7 +571,23 @@ jobs:
           Line("1MS TICKS",(UINTN)GetPerformanceCounter()-Tick);
           return EFI_SUCCESS;
         }
+        STATIC VOID Runtime151(BOOLEAN Install){
+          EFI_RUNTIME_SERVICES *Rt=gST->RuntimeServices;
+          if(!Rt)return;
+          if(Install){
+            CopyMem(&SavedRt151,Rt,sizeof SavedRt151);
+            if(Rt->GetTime)Rt->GetTime=Time151;
+            if(Rt->GetVariable)Rt->GetVariable=Var151;
+            if(Rt->GetNextVariableName)Rt->GetNextVariableName=NextVar151;
+          }else{
+            Rt->GetTime=SavedRt151.GetTime;
+            Rt->GetVariable=SavedRt151.GetVariable;
+            Rt->GetNextVariableName=SavedRt151.GetNextVariableName;
+          }
+          Crc8(&Rt->Hdr);
+        }
         STATIC VOID Hook8(VOID){
+          Runtime151(TRUE);
           CopyMem(&Saved8,gBS,sizeof Saved8);
           gBS->LocateProtocol=Locate8;gBS->HandleProtocol=Handle8;gBS->OpenProtocol=Open8;
           gBS->WaitForEvent=Wait8;gBS->SetTimer=Timer8;gBS->Stall=Delay8;gBS->CheckEvent=Check8;
@@ -476,7 +598,7 @@ jobs:
         STATIC EFI_STATUS EFIAPI ResetB(EFI_BLOCK_IO_PROTOCOL *P,BOOLEAN E){return EFI_SUCCESS;}
         STATIC EFI_STATUS EFIAPI FlushB(EFI_BLOCK_IO_PROTOCOL *P){return EFI_SUCCESS;}
         STATIC EFI_STATUS EFIAPI WriteB(EFI_BLOCK_IO_PROTOCOL *P,UINT32 Id,EFI_LBA L,UINTN N,VOID *B){return EFI_WRITE_PROTECTED;}
-        STATIC EFI_STATUS EFIAPI ReadB(EFI_BLOCK_IO_PROTOCOL *P,UINT32 Id,EFI_LBA L,UINTN N,VOID *B){
+        STATIC EFI_STATUS EFIAPI ReadBImpl(EFI_BLOCK_IO_PROTOCOL *P,UINT32 Id,EFI_LBA L,UINTN N,VOID *B){
           UINT32 *Tags=(UINT32 *)0x14600000;
           UINTN I;
           if(Id!=1)return EFI_MEDIA_CHANGED;
@@ -506,10 +628,14 @@ jobs:
           }
           return EFI_SUCCESS;
         }
+        STATIC EFI_STATUS EFIAPI ReadB(EFI_BLOCK_IO_PROTOCOL *P,UINT32 Id,EFI_LBA L,UINTN N,VOID *B){
+          ENTER151("READ BLOCKS",L);
+          return Done151(ReadBImpl(P,Id,L,N,B));
+        }
         STATIC EFI_BLOCK_IO_PROTOCOL Bio={EFI_BLOCK_IO_PROTOCOL_REVISION,&Media,ResetB,ReadB,WriteB,FlushB};
         STATIC EFI_BLOCK_IO_PROTOCOL Disk={EFI_BLOCK_IO_PROTOCOL_REVISION,&Whole,ResetB,ReadB,WriteB,FlushB};
         STATIC EFI_DISK_IO_PROTOCOL WholeIo14,PartIo14;
-        STATIC EFI_STATUS EFIAPI DiskRead14(EFI_DISK_IO_PROTOCOL *P,UINT32 Id,UINT64 Off,UINTN N,VOID *Buf){
+        STATIC EFI_STATUS EFIAPI DiskRead14Impl(EFI_DISK_IO_PROTOCOL *P,UINT32 Id,UINT64 Off,UINTN N,VOID *Buf){
           EFI_BLOCK_IO_PROTOCOL *D=P==&WholeIo14?&Disk:&Bio;
           UINT64 Cap=(D->Media->LastBlock+1)<<9;
           UINT8 Temp[512];
@@ -522,6 +648,10 @@ jobs:
             CopyMem(Buf,Temp+Skip,Take);Buf=(UINT8 *)Buf+Take;Off+=Take;N-=Take;
           }
           return EFI_SUCCESS;
+        }
+        STATIC EFI_STATUS EFIAPI DiskRead14(EFI_DISK_IO_PROTOCOL *P,UINT32 Id,UINT64 Off,UINTN N,VOID *Buf){
+          ENTER151("READ DISK",Off);
+          return Done151(DiskRead14Impl(P,Id,Off,N,Buf));
         }
         STATIC EFI_STATUS EFIAPI DiskWrite14(EFI_DISK_IO_PROTOCOL *P,UINT32 Id,UINT64 Off,UINTN N,VOID *Buf){return EFI_WRITE_PROTECTED;}
         STATIC EFI_DISK_IO_PROTOCOL WholeIo14={EFI_DISK_IO_PROTOCOL_REVISION,DiskRead14,DiskWrite14};
@@ -634,7 +764,7 @@ jobs:
           return EFI_SUCCESS;
         }
 
-        STATIC EFI_STATUS EFIAPI OpenF(EFI_FILE_PROTOCOL *F,EFI_FILE_PROTOCOL **Out,CHAR16 *Path,UINT64 Mode,UINT64 Attr){
+        STATIC EFI_STATUS EFIAPI OpenFImpl(EFI_FILE_PROTOCOL *F,EFI_FILE_PROTOCOL **Out,CHAR16 *Path,UINT64 Mode,UINT64 Attr){
           UINTN D=((FILE8 *)F)->Id,I,K;
           CHAR16 Name[32],*Original=Path;
           if(!Out||!Path)return EFI_INVALID_PARAMETER;
@@ -659,6 +789,10 @@ jobs:
           Opens++;Field15(12,"FILE OPENS",Opens,Opens==1);Line("OPEN NODE",D);
           return NewFile(D,Out);
         }
+        STATIC EFI_STATUS EFIAPI OpenF(EFI_FILE_PROTOCOL *F,EFI_FILE_PROTOCOL **Out,CHAR16 *Path,UINT64 Mode,UINT64 Attr){
+          ENTER151("OPEN FILE",Mode);
+          return Done151(OpenFImpl(F,Out,Path,Mode,Attr));
+        }
         STATIC EFI_STATUS EFIAPI CloseF(EFI_FILE_PROTOCOL *F){FreePool(F);return EFI_SUCCESS;}
         STATIC EFI_STATUS EFIAPI DeleteF(EFI_FILE_PROTOCOL *F){CloseF(F);return EFI_WARN_DELETE_FAILURE;}
         STATIC EFI_STATUS Describe(UINTN Id,UINTN *N,VOID *B,FILE8 *A){
@@ -670,7 +804,7 @@ jobs:
           V->Attribute=(Id==8?!A->Dir:Bytes!=0)?EFI_FILE_READ_ONLY:EFI_FILE_DIRECTORY;
           CopyMem(V->FileName,Nm,StrSize(Nm));return EFI_SUCCESS;
         }
-        STATIC EFI_STATUS EFIAPI ReadF(EFI_FILE_PROTOCOL *F,UINTN *N,VOID *B){
+        STATIC EFI_STATUS EFIAPI ReadFImpl(EFI_FILE_PROTOCOL *F,UINTN *N,VOID *B){
           FILE8 *A=(FILE8 *)F;UINTN I=A->Id,L=Len(I);
           if(!N||(!B&&*N))return EFI_INVALID_PARAMETER;
           if(I==8)return ReadExtra14(A,N,B);
@@ -686,6 +820,10 @@ jobs:
           if(*N)CopyMem(B,(UINT8 *)(I==3?0x14201000:I==7?0x14f00000:0x14400000)+A->Pos,*N);
           if(I==6&&*N){BcdReads++;Field15(9,"BCD FILE READS",BcdReads,TRUE);if(BcdReads==1)Line("BCD READ BYTES",*N);}
           A->Pos+=*N;return EFI_SUCCESS;
+        }
+        STATIC EFI_STATUS EFIAPI ReadF(EFI_FILE_PROTOCOL *F,UINTN *N,VOID *B){
+          ENTER151("READ FILE",0);
+          return Done151(ReadFImpl(F,N,B));
         }
         STATIC EFI_STATUS EFIAPI WriteF(EFI_FILE_PROTOCOL *F,UINTN *N,VOID *B){return EFI_WRITE_PROTECTED;}
         STATIC EFI_STATUS EFIAPI GetPos(EFI_FILE_PROTOCOL *F,UINT64 *P){FILE8 *A=(FILE8 *)F;if(A->Id==8?A->Dir:!Len(A->Id))return EFI_UNSUPPORTED;*P=A->Pos;return EFI_SUCCESS;}
@@ -731,7 +869,7 @@ jobs:
           UINTN I,N=4,Z=0;
           CHAR16 *Exit=NULL;
           UINT32 Sig=0;
-          Line("HTC M8 V1.5.0",M[0]);
+          Line("HTC M8 V1.5.1",M[0]);
           if(M[0]!=0x4d385348||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
           if(!M[6]||M[6]>=M[7]||M[9]>M[7]-M[6]||M[5]>M[9]||M[10]>0x1ff000)return EFI_VOLUME_CORRUPTED;
           for(I=0;I<(M[10]?3U:2U);I++){
@@ -772,7 +910,7 @@ jobs:
           Band(6,0x07ff);Opens=Miss=BcdReads=0;Base13=(UINTN)L->ImageBase;Size13=(UINTN)L->ImageSize;LastPath[0]=0;Missing=Miss=0;Row=760;Hook8();
           for(I=740*1080;I<1920*1080;I++)mFb[I]=0;
           Reads14=0;Keys14=0;Active15=TRUE;
-          Field15(0,"M8 V1.5 START",Base13,TRUE);
+          Field15(0,"M8 V1.5.1 START",Base13,TRUE);
           Field15(4,"SD LIVE",Live14,TRUE);Field15(5,"SD LIVE READS",0,TRUE);
           Field15(6,"BLOCK SECTORS",0,TRUE);Field15(7,"LAST ABS LBA",0,TRUE);
           Field15(8,"SD ERROR",Error14,TRUE);Field15(9,"BCD FILE READS",0,TRUE);
@@ -781,9 +919,11 @@ jobs:
           Field15(14,"KEY SENT",0,TRUE);Field15(15,"WAIT CALLS",0,TRUE);
           Field15(16,"TIMER CALLS",0,TRUE);Field15(17,"TIMER STATUS",0,TRUE);
           Field15(20,"START PENDING",1,TRUE);
+          Draw151(0,"START IMAGE",0);Draw151(1,"ARG",0);Draw151(2,"IMAGE BASE",Base13);
+          Draw151(3,"PENDING",0);Draw151(4,"SD LIVE",Live14);
           S=gBS->StartImage(C,&Z,&Exit);
           Active15=FALSE;Row=760;
-          CopyMem(gBS,&Saved8,sizeof Saved8);
+          Runtime151(FALSE);CopyMem(gBS,&Saved8,sizeof Saved8);
           Line("BCD SECTORS",Bcd15);Line("LAST ABS LBA",LastLba15);Line("KEY SENT",Key15);
           Line("SD READS",Reads14);Line("SD ERROR",Error14);Line("KEY READS",Keys14);
           Line("LAST SERVICE",Last8);Line("CALL COUNT",Calls8);
@@ -841,7 +981,7 @@ jobs:
           BASE_NAME = M8Gop
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa03
           MODULE_TYPE = DXE_DRIVER
-          VERSION_STRING = 1.5.0
+          VERSION_STRING = 1.5.1
           ENTRY_POINT = M8GopEntry
         [Sources]
           Gop.c
@@ -1046,7 +1186,7 @@ jobs:
         [Defines]
           PLATFORM_NAME = HTC_M8_UEFI
           PLATFORM_GUID = 35201062-7e8f-459e-9dca-32c62c08fa04
-          PLATFORM_VERSION = 1.5.0
+          PLATFORM_VERSION = 1.5.1
           DSC_SPECIFICATION = 0x00010005
           OUTPUT_DIRECTORY = Build/M8
           SUPPORTED_ARCHITECTURES = ARM
@@ -2813,7 +2953,7 @@ jobs:
       shell: bash
       run: |
         cat > m8_handoff.c <<'M8_SOURCE_EOF'
-        /* HTC M8 V1.5.0-dev: only a RAM handoff; nothing is written to storage. */
+        /* HTC M8 V1.5.1-dev: only a RAM handoff; nothing is written to storage. */
         #define M8_RAM_START 0x14000000U
         #define M8_RAM_END   0x18000000U
         #define M8_FD_BYTES  0x00200000U
@@ -3070,7 +3210,7 @@ jobs:
         static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
         {
             struct fbcon_config *fb = fbcon_display();
-            fastboot_info("HTC M8 UEFI V1.5.0-dev / RAM-only");
+            fastboot_info("HTC M8 UEFI V1.5.1-dev / RAM-only");
             fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
             fastboot_info("Arena: 0x14000000..0x17ffffff");
             fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
@@ -3102,7 +3242,7 @@ jobs:
                 start > 0xffffffffU - sz ||
                 (start < M8_RAM_END && start + sz > M8_RAM_START) ||
                 !m8_identity_range(start, start + sz)) {
-                fastboot_fail("Stage the exact V1.5.0-dev FD first"); return;
+                fastboot_fail("Stage the exact V1.5.1-dev FD first"); return;
             }
             if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
                 memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
@@ -3144,10 +3284,10 @@ jobs:
         assert marker in s
         s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-start", cmd_oem_m8_start},',1)
         s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
-        s=s.replace('Version: V0.2.2','Version: V1.5.0-dev')
+        s=s.replace('Version: V0.2.2','Version: V1.5.1-dev')
         p.write_text(s)
         M8PY
-    - name: Compile LK2nd V1.5.0-dev
+    - name: Compile LK2nd V1.5.1-dev
       shell: bash
       run: |
         cd lk2nd
@@ -3164,7 +3304,7 @@ jobs:
         cp m8_handoff.c output/
         cp fd_crc.txt output/
         cat > output/README.txt <<'M8EOF'
-        HTC M8 UEFI V1.5.0-dev -- native ARM32 EDK2 RAM prototype
+        HTC M8 UEFI V1.5.1-dev -- native ARM32 EDK2 RAM prototype
         Experimental; successful build does not mean successful hardware execution.
         Do not flash M8_UEFI.fd, QEMU_EFI.fd, or any stock NBH.
         Start LK2nd using your already verified non-permanent boot method.
@@ -3181,17 +3321,19 @@ jobs:
         cyan=EDK2 MMU setup returned, yellow=GOP DXE driver entry,
         green=real GOP installation/query/fill/readback passed. Red=failure.
         Magenta=LoadImage attempted, second cyan=StartImage call site. Red/green return band and 32 status bits. Read-only snapshot of BOOTARM, BCD and optional bootmgfw.efi. Read-only SDCC2 CMD17 after MBR self-test. Cache fallback on errors. No native writes. BCD aliases are diagnostic. Block IO misses return errors. No ACPI or MainOS.
-        M8 V1.5 START shows the loaded image base, not a return code. START RETURN is the actual status.
+        M8 V1.5.1 START shows the loaded image base, not a return code. START RETURN is the actual status.
         Early bands may be overwritten by the minimal 80x25 output console. Fixed panel samples frequent callbacks at up to 10 Hz. START PENDING means StartImage has not returned. BCD SECTORS counts successful block reads overlapping staged BCD data, not parsing.
         01 LocateProtocol, 02 HandleProtocol, 03 OpenProtocol, 04 WaitForEvent, 05 SetTimer, 06 Stall (TimerLib), 07 CheckEvent,
         08 SetWatchdogTimer, 09 LoadImage, 0A GetMemoryMap, 0B ExitBootServices. No periodic interrupt driver. Volume keys on release: up/down arrows, both short Enter, both >=1s Esc. Extra FAT paths support direct reads only, no extra directory enumeration.
         Fault display uses the SEC vectors while VBAR remains installed. Capture the full screen before restart.
+        Rows below console show last outer tracked call and serial, first argument/identifier, caller return address, in-call or return status, and last SD operation. Not a CPU heartbeat.
+        No throttle on these rows. Counters below them are sampled. Runtime hooks cover GetTime, GetVariable and GetNextVariableName during boot only.
         Do not mistake staged image checksum for signature verification.
         M8EOF
         (cd output && sha256sum lk2nd.img M8_UEFI.fd > SHA256SUMS.txt)
-    - name: Upload V1.5.0-dev native prototype
+    - name: Upload V1.5.1-dev native prototype
       uses: actions/upload-artifact@v4
       with:
-        name: HTC-M8-UEFI-V1.5.0-dev
+        name: HTC-M8-UEFI-V1.5.1-dev
         path: output/
         if-no-files-found: error
