@@ -1,4 +1,4 @@
-name: HTC M8 UEFI V1.3.0-dev
+name: HTC M8 UEFI V1.4.0-dev
 'on':
   workflow_dispatch: {}
   push:
@@ -186,6 +186,84 @@ jobs:
           Row+=54;
           __asm__ volatile ("dsb sy" ::: "memory");
         }
+        #include <Protocol/DiskIo.h>
+        #include <Protocol/SimpleTextIn.h>
+        #define REG14(O) (*(volatile UINT32 *)(UINTN)(0xf98a4900U+(O)))
+        STATIC BOOLEAN Live14;
+        STATIC UINT32 Error14,Reads14,Keys14;
+        STATIC UINT16 Pending14;
+        STATIC UINT32 Previous14;
+        STATIC VOID Poll14(VOID){
+          UINT32 V=(*(volatile UINT32 *)0xfd5111b4 & 1) | ((*(volatile UINT32 *)0xfd5111c4 & 1)<<1);
+          if(!Pending14 && Previous14==3 && V!=3)Pending14=V==0?SCAN_ESC:V==1?SCAN_UP:SCAN_DOWN;
+          Previous14=V;
+        }
+        STATIC EFI_STATUS EFIAPI ResetKey14(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *P,BOOLEAN X){
+          Previous14=0;Pending14=0;Poll14();return EFI_SUCCESS;
+        }
+        STATIC EFI_STATUS EFIAPI Key14(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *P,EFI_INPUT_KEY *K){
+          if(!K)return EFI_INVALID_PARAMETER;
+          if(++Keys14==1)Line("CONIN READ",1);
+          Poll14();K->ScanCode=Pending14;K->UnicodeChar=0;Pending14=0;
+          return K->ScanCode?EFI_SUCCESS:EFI_NOT_READY;
+        }
+        STATIC VOID EFIAPI Notify14(EFI_EVENT E,VOID *Context){
+          Poll14();if(Pending14)gBS->SignalEvent(E);
+        }
+        STATIC EFI_SIMPLE_TEXT_INPUT_PROTOCOL Input14={ResetKey14,Key14,NULL};
+        STATIC EFI_STATUS InputInit14(VOID){
+          EFI_HANDLE H=NULL;
+          EFI_STATUS S=gBS->CreateEvent(EVT_NOTIFY_WAIT,TPL_CALLBACK,Notify14,NULL,&Input14.WaitForKey);
+          if(EFI_ERROR(S))return S;
+          ResetKey14(&Input14,FALSE);
+          S=gBS->InstallMultipleProtocolInterfaces(&H,&gEfiSimpleTextInProtocolGuid,&Input14,NULL);
+          if(!EFI_ERROR(S)){gST->ConIn=&Input14;gST->ConsoleInHandle=H;}
+          return S;
+        }
+        /* SDHC only, inherited powered SDCC2. PIO CMD17 only; stop on first error. */
+        STATIC BOOLEAN WaitSd14(UINT32 Mask){
+          UINTN N;
+          for(N=0;N<100000;N++){
+            UINT32 S=REG14(0x30);
+            if(S&0xffff8000U){Error14=S;return FALSE;}
+            if((S&Mask)==Mask){REG14(0x30)=Mask;return TRUE;}
+            MicroSecondDelay(1);
+          }
+          Error14=0xe0000000|Mask;return FALSE;
+        }
+        STATIC BOOLEAN Sector14(UINT32 Lba,VOID *Buffer){
+          UINT32 I,W;
+          if(!Live14||Lba>=M[7])return FALSE;
+          for(I=0;I<50000 && (REG14(0x24)&3);I++)MicroSecondDelay(1);
+          if(I==50000){Error14=0xe1000000;goto Stop;}
+          REG14(0x38)=0;
+          REG14(0x34)=REG14(0x34)|0x007f0023U;
+          REG14(0x30)=0x007f0023U;
+          REG14(4)=0x00010200;
+          REG14(8)=Lba;
+          __asm__ volatile("dsb sy" ::: "memory");
+          REG14(12)=0x113a0010U;
+          if(!WaitSd14(1))goto Stop;
+          if(REG14(16)&0xfdffe008U){Error14=REG14(16);goto Stop;}
+          if(!WaitSd14(32))goto Stop;
+          for(I=0;I<128;I++){
+            W=REG14(32);CopyMem((UINT8 *)Buffer+I*4,&W,4);
+          }
+          if(!WaitSd14(2))goto Stop;
+          Reads14++;return TRUE;
+        Stop:
+          Live14=FALSE;Line("SD STOP",Error14);return FALSE;
+        }
+        STATIC VOID CheckSd14(VOID){
+          UINT32 Block[128];
+          Live14=M[12]==0xf98a4900U;
+          Line("SDCC2 PROBE",M[12]);
+          if(Live14&&Sector14(0,Block)&&CompareMem(Block,(VOID *)0x14200200,512)){
+            Live14=FALSE;Error14=0xe2000000;
+          }
+          Line("SD LIVE",Live14);
+        }
+
         #include <Protocol/SimpleTextOut.h>
         #include <Library/TimerLib.h>
         STATIC EFI_BOOT_SERVICES Saved8;
@@ -268,8 +346,8 @@ jobs:
             }
             Line("SPSR",Ps);Line(Kind==3?"IFSR":"DFSR",Kind==3?I:D);
             Line(Kind==3?"IFAR":"DFAR",Kind==3?A:F);
-            Line("R0",Regs[0]);Line("R1",Regs[1]);Line("R2",Regs[2]);Line("R3",Regs[3]);
-            Line("OPEN HANDLE",OpenH);Line("OPEN ATTR",OpenAttr);Line("OPEN GUID",OpenGuid);Line("OPEN STATUS",OpenStatus);
+            Line("R4",Regs[4]);Line("R7",Regs[7]);Line("KEY READS",Keys14);Line("SD READS",Reads14);
+            Line("SD ERROR",Error14);Line("OPEN ATTR",OpenAttr);Line("OPEN GUID",OpenGuid);Line("OPEN STATUS",OpenStatus);
             Line("BCD FILE READS",BcdReads);Line("BLOCK MISSES",Miss);Line("LAST MISS LBA",LastMiss);
             Line(LastPath,Missing);if(AsciiStrLen(LastPath)>20)Line(LastPath+20,Last8);
           }
@@ -322,6 +400,7 @@ jobs:
           if(EFI_ERROR(S))return S;
           gST->ConOut=gST->StdErr=&Con8;
           gST->ConsoleOutHandle=gST->StandardErrorHandle=H;
+          S=InputInit14();Line("CONIN",S);if(EFI_ERROR(S))return S;
           Crc8(&gST->Hdr);
           Line("TIMER BEGIN",0);
           Tick=(UINTN)GetPerformanceCounter();
@@ -346,6 +425,13 @@ jobs:
           if(Id!=1)return EFI_MEDIA_CHANGED;
           if(N%512)return EFI_BAD_BUFFER_SIZE;
           if(!B||L>P->Media->LastBlock||N/512>P->Media->LastBlock+1-L)return EFI_INVALID_PARAMETER;
+          if(P->Media==&Whole && N && Live14){
+            while(N){
+              if(!Sector14((UINT32)L,B))break;
+              B=(UINT8 *)B+512;N-=512;L++;
+            }
+            if(!N)return EFI_SUCCESS;
+          }
           if(P->Media==&Whole && N){
             if(L==0){
               CopyMem(B,(VOID *)0x14200200,512);B=(UINT8 *)B+512;N-=512;L++;
@@ -357,7 +443,7 @@ jobs:
           while(N){
             I=((UINT32)L*2654435761U)>>18;
             while(Tags[I]&&Tags[I]!=L+1)I=(I+1)&16383;
-            if(!Tags[I]){Miss++;LastMiss=(UINTN)L;Line("MISS LBA",(UINTN)L);return EFI_DEVICE_ERROR;}
+            if(!Tags[I]){if(Sector14((UINT32)L+M[6],B)){B=(UINT8 *)B+512;N-=512;L++;continue;}Miss++;LastMiss=(UINTN)L;Line("MISS LBA",(UINTN)L);return EFI_DEVICE_ERROR;}
             CopyMem(B,(VOID *)(0x14700000+512*I),512);
             B=(UINT8 *)B+512;N-=512;L++;
           }
@@ -365,30 +451,151 @@ jobs:
         }
         STATIC EFI_BLOCK_IO_PROTOCOL Bio={EFI_BLOCK_IO_PROTOCOL_REVISION,&Media,ResetB,ReadB,WriteB,FlushB};
         STATIC EFI_BLOCK_IO_PROTOCOL Disk={EFI_BLOCK_IO_PROTOCOL_REVISION,&Whole,ResetB,ReadB,WriteB,FlushB};
+        STATIC EFI_DISK_IO_PROTOCOL WholeIo14,PartIo14;
+        STATIC EFI_STATUS EFIAPI DiskRead14(EFI_DISK_IO_PROTOCOL *P,UINT32 Id,UINT64 Off,UINTN N,VOID *Buf){
+          EFI_BLOCK_IO_PROTOCOL *D=P==&WholeIo14?&Disk:&Bio;
+          UINT64 Cap=(D->Media->LastBlock+1)<<9;
+          UINT8 Temp[512];
+          if(Id!=D->Media->MediaId)return EFI_MEDIA_CHANGED;
+          if(Off>Cap||N>Cap-Off||(!Buf&&N))return EFI_INVALID_PARAMETER;
+          while(N){
+            UINTN Skip=(UINTN)Off&511,Take=MIN(N,512-Skip);
+            EFI_STATUS S=D->ReadBlocks(D,Id,Off>>9,512,Temp);
+            if(EFI_ERROR(S))return S;
+            CopyMem(Buf,Temp+Skip,Take);Buf=(UINT8 *)Buf+Take;Off+=Take;N-=Take;
+          }
+          return EFI_SUCCESS;
+        }
+        STATIC EFI_STATUS EFIAPI DiskWrite14(EFI_DISK_IO_PROTOCOL *P,UINT32 Id,UINT64 Off,UINTN N,VOID *Buf){return EFI_WRITE_PROTECTED;}
+        STATIC EFI_DISK_IO_PROTOCOL WholeIo14={EFI_DISK_IO_PROTOCOL_REVISION,DiskRead14,DiskWrite14};
+        STATIC EFI_DISK_IO_PROTOCOL PartIo14={EFI_DISK_IO_PROTOCOL_REVISION,DiskRead14,DiskWrite14};
+
         STATIC CHAR16 *Names[]={L"",L"EFI",L"BOOT",L"BOOTARM.EFI",L"Microsoft",L"Boot",L"BCD",L"bootmgfw.efi"};
         STATIC UINTN Parent[]={0,0,1,2,1,4,5,5};
-        typedef struct {EFI_FILE_PROTOCOL F;UINTN Id,Pos;} FILE8;
+        typedef struct {EFI_FILE_PROTOCOL F;UINTN Id,Pos,Cluster,Bytes;BOOLEAN Dir;CHAR16 Name[256];} FILE8;
         STATIC UINTN Len(UINTN I){return I==3?M[1]:I==6?M[3]:I==7?M[10]:0;}
         STATIC EFI_STATUS NewFile(UINTN I,EFI_FILE_PROTOCOL **Out);
         STATIC INTN Match8(CHAR16 *A,CHAR16 *B){while(*A&&((*A|32)==(*B|32))&&*B){A++;B++;}return *A!=*B;}
+        /* Read-only FAT32 lookup for paths outside the fixed boot snapshot. */
+        STATIC UINTN Sp14,Data14,Fat14,Count14,Root14;
+        STATIC UINTN U16p(UINT8 *P){return P[0]+((UINTN)P[1]<<8);}
+        STATIC UINTN U32p(UINT8 *P){return U16p(P)+(U16p(P+2)<<16);}
+        STATIC BOOLEAN Fetch14(UINTN N,UINT8 *B){return N<M[5]&&!EFI_ERROR(ReadB(&Bio,1,N,512,B));}
+        STATIC BOOLEAN Valid14(UINTN C){return C>=2&&C-2<Count14;}
+        STATIC UINTN Next14(UINTN C){
+          UINT8 B[512];
+          if(!Valid14(C)||!Fetch14(Fat14+(C>>7),B))return 0;
+          return U32p(B+4*(C&127))&0xfffffff;
+        }
+        STATIC VOID FatInit14(VOID){
+          UINT8 B[512];UINTN Len;
+          if(!Fetch14(0,B))return;
+          Fat14=U16p(B+14);Sp14=B[13];Len=U32p(B+36);
+          if(!Sp14||Sp14>128||(Sp14&(Sp14-1))||!B[16]||B[16]>2||Fat14>=M[5]||Len>(M[5]-Fat14)/B[16])return;
+          Data14=Fat14+B[16]*Len;Count14=(M[5]-Data14)/Sp14;
+          if(Count14>0xffffff0||Len<(Count14+129)/128){Count14=0;return;}
+          Root14=U32p(B+44);
+        }
+        STATIC EFI_STATUS Find14(UINTN Dir,CHAR16 *Name,UINTN *C,UINTN *Size,BOOLEAN *Folder){
+          STATIC CONST UINT8 Off[]={1,3,5,7,9,14,16,18,20,22,24,28,30};
+          UINT8 B[512];CHAR16 Long[261],Short[14];
+          UINTN I,J,K,T,Seq=0,Sum=256,Guard;
+          for(Guard=0;Guard<1024&&Valid14(Dir);Guard++,Dir=Next14(Dir)){
+            for(I=0;I<Sp14;I++){
+              if(!Fetch14(Data14+(Dir-2)*Sp14+I,B))return EFI_DEVICE_ERROR;
+              for(J=0;J<512;J+=32){
+                UINT8 *P=B+J;
+                if(!P[0])return EFI_NOT_FOUND;
+                if(P[0]==229){Seq=0;Sum=256;continue;}
+                if(P[11]==15){
+                  UINTN N=P[0]&31;
+                  if(P[0]&64){Seq=N;Sum=P[13];ZeroMem(Long,sizeof Long);}
+                  if(!N||N>20||N!=Seq||Sum!=P[13]){Seq=0;Sum=256;continue;}
+                  for(K=0;K<13;K++)Long[(N-1)*13+K]=(CHAR16)U16p(P+Off[K]);
+                  Seq--;continue;
+                }
+                T=0;
+                for(K=0;K<11;K++)T=(((T&1)<<7)+(T>>1)+P[K])&255;
+                K=0;while(K<8&&P[K]!=32){Short[K]=P[K];K++;}
+                if(P[8]!=32){Short[K++]='.';Short[K++]=P[8];if(P[9]!=32)Short[K++]=P[9];if(P[10]!=32)Short[K++]=P[10];}
+                Short[K]=0;
+                if(!(P[11]&8)&&(!Match8(Name,Short)||(!Seq&&Sum==T&&!Match8(Name,Long)))){
+                  *C=((U16p(P+20)&4095)<<16)|U16p(P+26);*Size=U32p(P+28);*Folder=(P[11]&16)!=0;
+                  return Valid14(*C)||(!*Folder&&!*Size)?EFI_SUCCESS:EFI_VOLUME_CORRUPTED;
+                }
+                Seq=0;Sum=256;
+              }
+            }
+          }
+          return Dir>=0xffffff8?EFI_NOT_FOUND:EFI_DEVICE_ERROR;
+        }
+        STATIC EFI_STATUS Extra14(FILE8 *From,CHAR16 *Path,EFI_FILE_PROTOCOL **Out){
+          CHAR16 Name[256];UINTN D=Root14,N=0,I,K,Chain[4],Depth=0,Id=From->Id;
+          BOOLEAN Folder=TRUE;
+          EFI_STATUS S;
+          if(!Valid14(D))return EFI_NOT_FOUND;
+          if(*Path!=92){
+            if(Id==8){D=From->Cluster;Folder=From->Dir;}
+            else {
+              while(Id&&Depth<4){Chain[Depth++]=Id;Id=Parent[Id];}
+              while(Depth){S=Find14(D,Names[Chain[--Depth]],&D,&N,&Folder);if(EFI_ERROR(S))return S;}
+            }
+          }
+          Name[0]=0;
+          for(I=0;*Path&&I<64;I++){
+            while(*Path==92)Path++;
+            if(!*Path)break;
+            if(!Folder)return EFI_NOT_FOUND;
+            K=0;while(*Path&&*Path!=92){if(K==255)return EFI_NOT_FOUND;Name[K++]=*Path++;}
+            Name[K]=0;
+            if(!StrCmp(Name,L"."))continue;
+            if(!StrCmp(Name,L".."))return EFI_UNSUPPORTED;
+            S=Find14(D,Name,&D,&N,&Folder);if(EFI_ERROR(S))return S;
+          }
+          if(*Path)return EFI_NOT_FOUND;
+          S=NewFile(8,Out);
+          if(!EFI_ERROR(S)){
+            FILE8 *A=(FILE8 *)*Out;
+            A->Cluster=D;A->Dir=Folder;A->Bytes=Folder?0:N;
+            CopyMem(A->Name,Name,StrSize(Name));Opens++;
+          }
+          return S;
+        }
+        STATIC EFI_STATUS ReadExtra14(FILE8 *A,UINTN *N,VOID *Buf){
+          UINTN C=A->Cluster,Skip=A->Pos/(512*Sp14),Pos=A->Pos,Left=MIN(*N,A->Bytes-Pos);
+          UINT8 B[512];
+          *N=0;if(A->Dir)return EFI_UNSUPPORTED;
+          if(!Left)return EFI_SUCCESS;
+          if(Skip>=Count14)return EFI_VOLUME_CORRUPTED;
+          while(Skip--){C=Next14(C);if(!Valid14(C))return EFI_VOLUME_CORRUPTED;}
+          while(Left){
+            UINTN Off=Pos&511,Take=MIN(Left,512-Off);
+            if(!Valid14(C)||!Fetch14(Data14+(C-2)*Sp14+((Pos>>9)%Sp14),B))return EFI_DEVICE_ERROR;
+            CopyMem((UINT8 *)Buf+*N,B+Off,Take);*N+=Take;Left-=Take;Pos+=Take;A->Pos=Pos;
+            if(Left&&!(Pos%(512*Sp14)))C=Next14(C);
+          }
+          return EFI_SUCCESS;
+        }
+
         STATIC EFI_STATUS EFIAPI OpenF(EFI_FILE_PROTOCOL *F,EFI_FILE_PROTOCOL **Out,CHAR16 *Path,UINT64 Mode,UINT64 Attr){
           UINTN D=((FILE8 *)F)->Id,I,K;
-          CHAR16 Name[32];
+          CHAR16 Name[32],*Original=Path;
           if(!Out||!Path)return EFI_INVALID_PARAMETER;
           for(K=0;K<63&&Path[K];K++)LastPath[K]=(Path[K]>=32&&Path[K]<127)?(CHAR8)Path[K]:'?';
           LastPath[K]=0;Line(LastPath,D);
           if(Mode!=EFI_FILE_MODE_READ)return EFI_WRITE_PROTECTED;
+          if(D==8)return Extra14((FILE8 *)F,Path,Out);
           if(*Path==92)D=0;
           while(*Path){
             if(*Path==92){Path++;continue;}
-            K=0;while(*Path&&*Path!=92){if(K==31)return EFI_NOT_FOUND;Name[K++]=*Path++;}
+            K=0;while(*Path&&*Path!=92){if(K==31)return Extra14((FILE8 *)F,Original,Out);Name[K++]=*Path++;}
             Name[K]=0;
             if(!StrCmp(Name,L"."))continue;
             if(!StrCmp(Name,L"..")){D=Parent[D];continue;}
             if(!Match8(Name,L"BCD")&&(D==0||D==2||D==1)){D=6;continue;}
             if(D==0&&!Match8(Name,L"Boot")){D=5;continue;}
             for(I=1;I<8;I++)if(Parent[I]==D&&!Match8(Name,Names[I]))break;
-            if(I==8||(I==7&&!M[10])){Missing++;Line("PATH NOT FOUND",D);return EFI_NOT_FOUND;}
+            if(I==8||(I==7&&!M[10])){EFI_STATUS E=Extra14((FILE8 *)F,Original,Out);if(EFI_ERROR(E)){Missing++;Line("PATH ERROR",E);}return E;}
             D=I;
           }
           Opens++;Line("OPEN NODE",D);
@@ -396,19 +603,22 @@ jobs:
         }
         STATIC EFI_STATUS EFIAPI CloseF(EFI_FILE_PROTOCOL *F){FreePool(F);return EFI_SUCCESS;}
         STATIC EFI_STATUS EFIAPI DeleteF(EFI_FILE_PROTOCOL *F){CloseF(F);return EFI_WARN_DELETE_FAILURE;}
-        STATIC EFI_STATUS Describe(UINTN Id,UINTN *N,VOID *B){
-          EFI_FILE_INFO *V=B;UINTN Need=SIZE_OF_EFI_FILE_INFO+StrSize(Names[Id]);
+        STATIC EFI_STATUS Describe(UINTN Id,UINTN *N,VOID *B,FILE8 *A){
+          CHAR16 *Nm=Id==8?A->Name:Names[Id];
+          UINTN Bytes=Id==8?A->Bytes:Len(Id);
+          EFI_FILE_INFO *V=B;UINTN Need=SIZE_OF_EFI_FILE_INFO+StrSize(Nm);
           if(*N<Need||!B){*N=Need;return EFI_BUFFER_TOO_SMALL;}
-          *N=Need;ZeroMem(V,Need);V->Size=Need;V->PhysicalSize=V->FileSize=Len(Id);
-          V->Attribute=Len(Id)?EFI_FILE_READ_ONLY:EFI_FILE_DIRECTORY;
-          CopyMem(V->FileName,Names[Id],StrSize(Names[Id]));return EFI_SUCCESS;
+          *N=Need;ZeroMem(V,Need);V->Size=Need;V->PhysicalSize=V->FileSize=Bytes;
+          V->Attribute=(Id==8?!A->Dir:Bytes!=0)?EFI_FILE_READ_ONLY:EFI_FILE_DIRECTORY;
+          CopyMem(V->FileName,Nm,StrSize(Nm));return EFI_SUCCESS;
         }
         STATIC EFI_STATUS EFIAPI ReadF(EFI_FILE_PROTOCOL *F,UINTN *N,VOID *B){
           FILE8 *A=(FILE8 *)F;UINTN I=A->Id,L=Len(I);
           if(!N||(!B&&*N))return EFI_INVALID_PARAMETER;
+          if(I==8)return ReadExtra14(A,N,B);
           if(!L){
             for(I=A->Pos+1;I<(M[10]?8U:7U);I++)if(Parent[I]==A->Id){
-              EFI_STATUS S=Describe(I,N,B);
+              EFI_STATUS S=Describe(I,N,B,A);
               if(!EFI_ERROR(S))A->Pos=I;
               return S;
             }
@@ -420,15 +630,15 @@ jobs:
           A->Pos+=*N;return EFI_SUCCESS;
         }
         STATIC EFI_STATUS EFIAPI WriteF(EFI_FILE_PROTOCOL *F,UINTN *N,VOID *B){return EFI_WRITE_PROTECTED;}
-        STATIC EFI_STATUS EFIAPI GetPos(EFI_FILE_PROTOCOL *F,UINT64 *P){FILE8 *A=(FILE8 *)F;if(!Len(A->Id))return EFI_UNSUPPORTED;*P=A->Pos;return EFI_SUCCESS;}
+        STATIC EFI_STATUS EFIAPI GetPos(EFI_FILE_PROTOCOL *F,UINT64 *P){FILE8 *A=(FILE8 *)F;if(A->Id==8?A->Dir:!Len(A->Id))return EFI_UNSUPPORTED;*P=A->Pos;return EFI_SUCCESS;}
         STATIC EFI_STATUS EFIAPI SetPos(EFI_FILE_PROTOCOL *F,UINT64 P){
-          FILE8 *A=(FILE8 *)F;UINTN L=Len(A->Id);
+          FILE8 *A=(FILE8 *)F;UINTN L=A->Id==8?A->Bytes:Len(A->Id);
           if(P==MAX_UINT64&&L)P=L;
           if(P>L)return EFI_UNSUPPORTED;
           A->Pos=(UINTN)P;return EFI_SUCCESS;
         }
         STATIC EFI_STATUS EFIAPI InfoF(EFI_FILE_PROTOCOL *F,EFI_GUID *G,UINTN *N,VOID *B){
-          if(CompareGuid(G,&gEfiFileInfoGuid))return Describe(((FILE8 *)F)->Id,N,B);
+          if(CompareGuid(G,&gEfiFileInfoGuid))return Describe(((FILE8 *)F)->Id,N,B,(FILE8 *)F);
           if(CompareGuid(G,&gEfiFileSystemInfoGuid)){
             EFI_FILE_SYSTEM_INFO *V=B;UINTN Need=SIZE_OF_EFI_FILE_SYSTEM_INFO+sizeof(L"HTC");
             if(*N<Need||!B){*N=Need;return EFI_BUFFER_TOO_SMALL;}
@@ -463,8 +673,8 @@ jobs:
           UINTN I,N=4,Z=0;
           CHAR16 *Exit=NULL;
           UINT32 Sig=0;
-          Line("HTC M8 V1.3.0",M[0]);
-          if(M[0]!=0x4d385346||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
+          Line("HTC M8 V1.4.0",M[0]);
+          if(M[0]!=0x4d385347||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
           if(!M[6]||M[6]>=M[7]||M[9]>M[7]-M[6]||M[5]>M[9]||M[10]>0x1ff000)return EFI_VOLUME_CORRUPTED;
           for(I=0;I<(M[10]?3U:2U);I++){
             UINT32 Sum=~0U;UINTN J,K;
@@ -480,16 +690,18 @@ jobs:
           Part13.Hd.PartitionNumber=1;Part13.Hd.PartitionStart=M[6];Part13.Hd.PartitionSize=M[9];
           Part13.Hd.MBRType=1;Part13.Hd.SignatureType=M[8]?1:0;
           CopyMem(Part13.Hd.Signature,&M[8],4);
-          S=gBS->InstallMultipleProtocolInterfaces(&DiskHandle,&gEfiDevicePathProtocolGuid,&Dev,&gEfiBlockIoProtocolGuid,&Disk,NULL);
+          S=gBS->InstallMultipleProtocolInterfaces(&DiskHandle,&gEfiDevicePathProtocolGuid,&Dev,&gEfiBlockIoProtocolGuid,&Disk,&gEfiDiskIoProtocolGuid,&WholeIo14,NULL);
           Line("DISK",S);if(EFI_ERROR(S))return S;
-          S=gBS->InstallMultipleProtocolInterfaces(&H,&gEfiDevicePathProtocolGuid,&Part13,&gEfiBlockIoProtocolGuid,&Bio,&gEfiSimpleFileSystemProtocolGuid,&Fs,NULL);
+          S=gBS->InstallMultipleProtocolInterfaces(&H,&gEfiDevicePathProtocolGuid,&Part13,&gEfiBlockIoProtocolGuid,&Bio,&gEfiDiskIoProtocolGuid,&PartIo14,&gEfiSimpleFileSystemProtocolGuid,&Fs,NULL);
           Line("INSTALL FS",S);if(EFI_ERROR(S))return S;
+          FatInit14();
           S=Fs.OpenVolume(&Fs,&R);if(EFI_ERROR(S))return S;
           S=R->Open(R,&B,L"\\EFI\\Microsoft\\Boot\\BCD",EFI_FILE_MODE_READ,0);
           R->Close(R);if(EFI_ERROR(S))return S;
           S=B->Read(B,&N,&Sig);B->Close(B);Line("BCD HEADER",Sig);
           if(EFI_ERROR(S)||Sig!=0x66676572)return EFI_VOLUME_CORRUPTED;
           S=Prepare8();if(EFI_ERROR(S))return S;
+          CheckSd14();
           Path=FileDevicePath(H,L"\\EFI\\BOOT\\BOOTARM.EFI");
           if(!Path)return EFI_OUT_OF_RESOURCES;
           Band(5,0xf81f);
@@ -502,6 +714,7 @@ jobs:
           Band(6,0x07ff);Opens=Miss=BcdReads=0;Base13=(UINTN)L->ImageBase;Size13=(UINTN)L->ImageSize;LastPath[0]=0;Missing=Miss=0;Row=760;Hook8();Line("START CALL",(UINTN)L->ImageBase);
           S=gBS->StartImage(C,&Z,&Exit);
           CopyMem(gBS,&Saved8,sizeof Saved8);
+          Line("SD READS",Reads14);Line("SD ERROR",Error14);Line("KEY READS",Keys14);
           Line("LAST SERVICE",Last8);Line("CALL COUNT",Calls8);
           Line("START RETURN",S);Line("FILE OPENS",Opens);Line("BCD READS",BcdReads);Line("BLOCK MISSES",Miss);Line("EXIT BYTES",Z);
           if(Exit){
@@ -557,7 +770,7 @@ jobs:
           BASE_NAME = M8Gop
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa03
           MODULE_TYPE = DXE_DRIVER
-          VERSION_STRING = 1.3.0
+          VERSION_STRING = 1.4.0
           ENTRY_POINT = M8GopEntry
         [Sources]
           Gop.c
@@ -576,6 +789,8 @@ jobs:
           gEfiFileInfoGuid
           gEfiFileSystemInfoGuid
         [Protocols]
+          gEfiDiskIoProtocolGuid
+          gEfiSimpleTextInProtocolGuid
           gEfiSimpleTextOutProtocolGuid
           gEfiDevicePathProtocolGuid
           gEfiLoadedImageProtocolGuid
@@ -760,7 +975,7 @@ jobs:
         [Defines]
           PLATFORM_NAME = HTC_M8_UEFI
           PLATFORM_GUID = 35201062-7e8f-459e-9dca-32c62c08fa04
-          PLATFORM_VERSION = 1.3.0
+          PLATFORM_VERSION = 1.4.0
           DSC_SPECIFICATION = 0x00010005
           OUTPUT_DIRECTORY = Build/M8
           SUPPORTED_ARCHITECTURES = ARM
@@ -998,6 +1213,8 @@ jobs:
           ARM_MEMORY_REGION_DESCRIPTOR Map[] = {
             {M8_FD, M8_FD, M8_TOP - M8_FD, ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK},
             {M8_FB, M8_FB, M8_FB_MAP_SIZE, ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED},
+            {0xf98a4000,0xf98a4000,4096,ARM_MEMORY_REGION_ATTRIBUTE_DEVICE},
+            {0xfd511000,0xfd511000,4096,ARM_MEMORY_REGION_ATTRIBUTE_DEVICE},
             {0, 0, 0, 0}
           };
           EFI_RESOURCE_ATTRIBUTE_TYPE Attr = EFI_RESOURCE_ATTRIBUTE_PRESENT |
@@ -2490,6 +2707,7 @@ jobs:
         assert s.count(marker)==1
         s=s.replace(marker, '''
         /* Run only on explicit SD access. Never replace the eMMC handle. */
+        unsigned m8_sd_base;
         int m8_probe_slot2(void)
         {
             static int state;
@@ -2505,7 +2723,7 @@ jobs:
             cfg.pwr_irq = mmc_sdc_pwrctl_irq[1];
             state = -1;
             card = mmc_init(&cfg);
-            if (card) state = 1;
+            if (card) {state = 1; if(card->card.type==MMC_CARD_TYPE_SDHC)m8_sd_base=cfg.sdhc_base;}
             return state;
         }
 
@@ -2524,7 +2742,7 @@ jobs:
       shell: bash
       run: |
         cat > m8_handoff.c <<'M8_SOURCE_EOF'
-        /* HTC M8 V1.3.0-dev: only a RAM handoff; nothing is written to storage. */
+        /* HTC M8 V1.4.0-dev: only a RAM handoff; nothing is written to storage. */
         #define M8_RAM_START 0x14000000U
         #define M8_RAM_END   0x18000000U
         #define M8_FD_BYTES  0x00200000U
@@ -2734,6 +2952,7 @@ jobs:
             m8_print_register("BCD CRC32",meta[4]);
             return NULL;
         }
+        extern unsigned m8_sd_base;
         extern int m8_probe_slot2(void);
         static int m8sd(void){
             char name[32];unsigned len=0;const char *err;
@@ -2764,7 +2983,8 @@ jobs:
             fastboot_info("SD sector 0 read OK");
             err=readboot(dst,&len);if(!err)err=readbcd(meta);bio_close(sddev);
             if(err){fastboot_fail(err);return 0;}
-            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385346;
+            meta[12]=m8_sd_base;m8_print_register("SDHC handoff",meta[12]);
+            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385347;
             arch_clean_invalidate_cache_range(0x14200000,0xf00000);
             m8_print_register("BOOTARM bytes",len);
             m8_print_register("BOOTARM CRC32",meta[2]);
@@ -2776,7 +2996,7 @@ jobs:
         static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
         {
             struct fbcon_config *fb = fbcon_display();
-            fastboot_info("HTC M8 UEFI V1.3.0-dev / RAM-only");
+            fastboot_info("HTC M8 UEFI V1.4.0-dev / RAM-only");
             fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
             fastboot_info("Arena: 0x14000000..0x17ffffff");
             fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
@@ -2808,7 +3028,7 @@ jobs:
                 start > 0xffffffffU - sz ||
                 (start < M8_RAM_END && start + sz > M8_RAM_START) ||
                 !m8_identity_range(start, start + sz)) {
-                fastboot_fail("Stage the exact V1.3.0-dev FD first"); return;
+                fastboot_fail("Stage the exact V1.4.0-dev FD first"); return;
             }
             if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
                 memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
@@ -2850,10 +3070,10 @@ jobs:
         assert marker in s
         s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-start", cmd_oem_m8_start},',1)
         s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
-        s=s.replace('Version: V0.2.2','Version: V1.3.0-dev')
+        s=s.replace('Version: V0.2.2','Version: V1.4.0-dev')
         p.write_text(s)
         M8PY
-    - name: Compile LK2nd V1.3.0-dev
+    - name: Compile LK2nd V1.4.0-dev
       shell: bash
       run: |
         cd lk2nd
@@ -2870,7 +3090,7 @@ jobs:
         cp m8_handoff.c output/
         cp fd_crc.txt output/
         cat > output/README.txt <<'M8EOF'
-        HTC M8 UEFI V1.3.0-dev -- native ARM32 EDK2 RAM prototype
+        HTC M8 UEFI V1.4.0-dev -- native ARM32 EDK2 RAM prototype
         Experimental; successful build does not mean successful hardware execution.
         Do not flash M8_UEFI.fd, QEMU_EFI.fd, or any stock NBH.
         Start LK2nd using your already verified non-permanent boot method.
@@ -2886,18 +3106,18 @@ jobs:
         Screen bands from top: white=LK jump, blue=SEC C entry,
         cyan=EDK2 MMU setup returned, yellow=GOP DXE driver entry,
         green=real GOP installation/query/fill/readback passed. Red=failure.
-        Magenta=LoadImage attempted, second cyan=StartImage call site. Red/green return band and 32 status bits. Read-only snapshot of BOOTARM, BCD and optional bootmgfw.efi. MBR disk and partition use sparse cached sectors only. BCD aliases are diagnostic. Block IO misses return errors. No ACPI or MainOS.
+        Magenta=LoadImage attempted, second cyan=StartImage call site. Red/green return band and 32 status bits. Read-only snapshot of BOOTARM, BCD and optional bootmgfw.efi. Read-only SDCC2 CMD17 after MBR self-test. Cache fallback on errors. No native writes. BCD aliases are diagnostic. Block IO misses return errors. No ACPI or MainOS.
         START CALL shows the loaded image base, not a return code. START RETURN is the actual status.
         Early bands may be overwritten by the minimal 80x25 output console. Service trace samples first 19 calls then powers of two.
         01 LocateProtocol, 02 HandleProtocol, 03 OpenProtocol, 04 WaitForEvent, 05 SetTimer, 06 Stall (TimerLib), 07 CheckEvent,
-        08 SetWatchdogTimer, 09 LoadImage, 0A GetMemoryMap, 0B ExitBootServices. No periodic interrupt driver or console input.
+        08 SetWatchdogTimer, 09 LoadImage, 0A GetMemoryMap, 0B ExitBootServices. No periodic interrupt driver. Volume keys as arrows. Extra FAT paths support direct reads only, no extra directory enumeration.
         Fault display uses the SEC vectors while VBAR remains installed. Capture the full screen before restart.
         Do not mistake staged image checksum for signature verification.
         M8EOF
         (cd output && sha256sum lk2nd.img M8_UEFI.fd > SHA256SUMS.txt)
-    - name: Upload V1.3.0-dev native prototype
+    - name: Upload V1.4.0-dev native prototype
       uses: actions/upload-artifact@v4
       with:
-        name: HTC-M8-UEFI-V1.3.0-dev
+        name: HTC-M8-UEFI-V1.4.0-dev
         path: output/
         if-no-files-found: error
