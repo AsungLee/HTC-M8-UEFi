@@ -3463,7 +3463,7 @@ jobs:
             if not ok: raise SystemExit(msg)
         def run(d,work,extract):
             require(len(d)==883449752 and d[:8]==b'Htc@egi$' and d[32:41]==b'0P6B21000','Unexpected RUU')
-            p=0xbce46e-512
+            p=0xbce46e
             require(d[p-512:p-504]==b'W6A%&\0\0\0','Unexpected MainOS container')
             indices=(C.c_int*((len(d)+unit-1)//unit))(*range((len(d)+unit-1)//unit))
             buf=C.create_string_buffer(1<<26)
@@ -3476,8 +3476,12 @@ jobs:
                     hits=[j for j in range(p%unit,len(d)-520,unit) if d[j:j+8]==sig]
                     if len(hits)!=1:
                         # Use next known logical boundary to continue diagnostics.
-                        nxt={13:0x21b626a9-512,26:0x339928fd-512}.get(i)
+                        nxt={13:0x21b626a9,26:0x339928fd}.get(i)
                         require(nxt and d[nxt:nxt+8]==struct.pack('<II',0x98651254,i+1),'Missing header %d'%i)
+                        packed,rawlen=struct.unpack_from('<II',d,p+512)
+                        if packed+520==nxt-p and rawlen==1<<26:
+                            print('Recovered block length from payload',i,flush=True)
+                            chunks.append((p+520,packed,rawlen));p=nxt;continue
                         print('Missing header',i,flush=True)
                         chunks.append(None);p=nxt;continue
                     h=hits[0];indices[p//unit]=h//unit
