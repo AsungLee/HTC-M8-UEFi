@@ -186,6 +186,7 @@ jobs:
           Row+=54;
           __asm__ volatile ("dsb sy" ::: "memory");
         }
+        #include <Library/TimerLib.h>
         #include <Protocol/DiskIo.h>
         #include <Protocol/SimpleTextIn.h>
         #define REG14(O) (*(volatile UINT32 *)(UINTN)(0xf98a4900U+(O)))
