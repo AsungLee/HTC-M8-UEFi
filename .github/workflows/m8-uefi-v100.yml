@@ -1,4 +1,4 @@
-name: HTC M8 UEFI V1.6.0-dev
+name: HTC M8 UEFI V1.7.0-dev
 'on':
   workflow_dispatch: {}
   push:
@@ -662,7 +662,9 @@ jobs:
           gBS->SetWatchdogTimer=Watch8;gBS->LoadImage=Load8;gBS->GetMemoryMap=Map8;gBS->ExitBootServices=Leave8;
           Crc8(&gBS->Hdr);
         }
-        STATIC EFI_BLOCK_IO_MEDIA Media,Whole;
+        STATIC EFI_BLOCK_IO_MEDIA Media,Whole,OS170;
+        STATIC UINT32 Start170;
+        STATIC EFI_BLOCK_IO_PROTOCOL Volume170;
         STATIC EFI_STATUS EFIAPI ResetB(EFI_BLOCK_IO_PROTOCOL *P,BOOLEAN E){return EFI_SUCCESS;}
         STATIC EFI_STATUS EFIAPI FlushB(EFI_BLOCK_IO_PROTOCOL *P){return EFI_SUCCESS;}
         STATIC EFI_STATUS EFIAPI WriteB(EFI_BLOCK_IO_PROTOCOL *P,UINT32 Id,EFI_LBA L,UINTN N,VOID *B){return EFI_WRITE_PROTECTED;}
@@ -672,6 +674,14 @@ jobs:
           if(Id!=1)return EFI_MEDIA_CHANGED;
           if(N%512)return EFI_BAD_BUFFER_SIZE;
           if(!B||L>P->Media->LastBlock||N/512>P->Media->LastBlock+1-L)return EFI_INVALID_PARAMETER;
+          if(P->Media==&OS170){
+            L+=Start170;
+            while(N){
+              if(!Sector14((UINT32)L,B))return EFI_DEVICE_ERROR;
+              Sector15((UINTN)L);B=(UINT8 *)B+512;N-=512;L++;
+            }
+            return EFI_SUCCESS;
+          }
           if(P->Media==&Whole && N && Live14){
             while(N){
               if(!Sector14((UINT32)L,B))break;
@@ -702,9 +712,9 @@ jobs:
         }
         STATIC EFI_BLOCK_IO_PROTOCOL Bio={EFI_BLOCK_IO_PROTOCOL_REVISION,&Media,ResetB,ReadB,WriteB,FlushB};
         STATIC EFI_BLOCK_IO_PROTOCOL Disk={EFI_BLOCK_IO_PROTOCOL_REVISION,&Whole,ResetB,ReadB,WriteB,FlushB};
-        STATIC EFI_DISK_IO_PROTOCOL WholeIo14,PartIo14;
+        STATIC EFI_DISK_IO_PROTOCOL WholeIo14,PartIo14,OsIo170;
         STATIC EFI_STATUS EFIAPI DiskRead14Impl(EFI_DISK_IO_PROTOCOL *P,UINT32 Id,UINT64 Off,UINTN N,VOID *Buf){
-          EFI_BLOCK_IO_PROTOCOL *D=P==&WholeIo14?&Disk:&Bio;
+          EFI_BLOCK_IO_PROTOCOL *D=P==&WholeIo14?&Disk:P==&OsIo170?&Volume170:&Bio;
           UINT64 Cap=(D->Media->LastBlock+1)<<9;
           UINT8 Temp[512];
           if(Id!=D->Media->MediaId)return EFI_MEDIA_CHANGED;
@@ -926,7 +936,23 @@ jobs:
           {{HARDWARE_DEVICE_PATH,HW_VENDOR_DP,{sizeof(VENDOR_DEVICE_PATH),0}},{0xe245f851,0x3312,0x4d75,{0xb8,1,2,3,4,5,6,7}}},
           {END_DEVICE_PATH_TYPE,END_ENTIRE_DEVICE_PATH_SUBTYPE,{4,0}}};
         #pragma pack(1)
-        STATIC struct {VENDOR_DEVICE_PATH V;HARDDRIVE_DEVICE_PATH Hd;EFI_DEVICE_PATH_PROTOCOL End;} Part13;
+        STATIC struct {VENDOR_DEVICE_PATH V;HARDDRIVE_DEVICE_PATH Hd;EFI_DEVICE_PATH_PROTOCOL End;} Part13,Path170;
+        STATIC EFI_HANDLE Handle170;
+        STATIC EFI_STATUS Mount170(VOID){
+          UINT8 *Entry=(UINT8 *)0x142003ce; /* MBR slot two */
+          UINT32 Count,Buf[128];UINT8 *B=(UINT8 *)Buf;UINT64 Sectors;
+          if(!Entry[4])return EFI_NOT_FOUND;
+          if(!Live14||Entry[4]!=7)return EFI_UNSUPPORTED;
+          CopyMem(&Start170,Entry+8,4);CopyMem(&Count,Entry+12,4);
+          if(Start170<M[6]+M[9]||Start170>=M[7]||!Count||Count>M[7]-Start170)return EFI_VOLUME_CORRUPTED;
+          if(!Sector14(Start170,B))return EFI_DEVICE_ERROR;
+          CopyMem(&Sectors,B+40,8);
+          if(CompareMem(B+3,"NTFS    ",8)||B[11]||B[12]!=2||!B[13]||(B[13]&(B[13]-1))||
+             B[510]!=0x55||B[511]!=0xaa||!Sectors||Sectors>=Count)return EFI_VOLUME_CORRUPTED;
+          Path170=Part13;Path170.Hd.PartitionNumber=2;Path170.Hd.PartitionStart=Start170;Path170.Hd.PartitionSize=Count;
+          OS170=Media;OS170.LastBlock=Count-1;Volume170=Bio;Volume170.Media=&OS170;OsIo170=PartIo14;
+          return gBS->InstallMultipleProtocolInterfaces(&Handle170,&gEfiDevicePathProtocolGuid,&Path170,&gEfiBlockIoProtocolGuid,&Volume170,&gEfiDiskIoProtocolGuid,&OsIo170,NULL);
+        }
         #pragma pack()
         STATIC EFI_STATUS Launch8(EFI_HANDLE ParentImage){
           EFI_HANDLE H=NULL,C=NULL,DiskHandle=NULL;
@@ -937,8 +963,8 @@ jobs:
           UINTN I,N=4,Z=0;
           CHAR16 *Exit=NULL;
           UINT32 Sig=0;
-          Line("HTC M8 V1.6.0",M[0]);
-          if(M[0]!=0x4d385350||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
+          Line("HTC M8 V1.7.0",M[0]);
+          if(M[0]!=0x4d385351||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
           if(!M[6]||M[6]>=M[7]||M[9]>M[7]-M[6]||M[5]>M[9]||M[10]>0x1ff000)return EFI_VOLUME_CORRUPTED;
           for(I=0;I<(M[10]?3U:2U);I++){
             UINT32 Sum=~0U;UINTN J,K;
@@ -973,6 +999,7 @@ jobs:
           }
           S=Prepare8();if(EFI_ERROR(S))return S;
           CheckSd14();
+          S=Mount170();Draw151(8,"P2 NTFS IO",S);
           {
             CHAR16 *Files[]={L"\\Windows\\System32\\winload.efi",L"\\Windows\\System32\\Boot\\winload.efi",L"\\Windows\\System32\\ntoskrnl.exe",L"\\Windows\\System32\\Boot\\mobilestartup.efi"};
             UINT32 Mask=0,Errors=0;
@@ -984,7 +1011,7 @@ jobs:
               else if(S!=EFI_NOT_FOUND)Errors|=1U<<I;
             }
             R->Close(R);
-            Draw151(7,"OS FILES",Mask);Draw151(8,"PROBE ERRORS",Errors);
+            Draw151(7,"OS FILES",Mask);if(Errors)Draw151(7,"PROBE ERRORS",Errors);
           }
           Path=FileDevicePath(H,M[14]?L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi":L"\\EFI\\BOOT\\BOOTARM.EFI");
           if(!Path)return EFI_OUT_OF_RESOURCES;
@@ -998,7 +1025,7 @@ jobs:
           Band(6,0x07ff);Opens=Miss=BcdReads=0;Base13=(UINTN)L->ImageBase;Size13=(UINTN)L->ImageSize;LastPath[0]=0;Missing=Miss=0;Row=760;Hook8();
           for(I=740*1080;I<1920*1080;I++)mFb[I]=0;
           Reads14=0;Keys14=0;Active15=TRUE;
-          Field15(0,M[14]?"V1.6 BOOTMGFW":"V1.6 BOOTARM",Base13,TRUE);
+          Field15(0,M[14]?"V1.7 BOOTMGFW":"V1.7 BOOTARM",Base13,TRUE);
           Field15(4,"SD LIVE",Live14,TRUE);Field15(5,"SD LIVE READS",0,TRUE);
           Field15(6,"BLOCK SECTORS",0,TRUE);Field15(7,"LAST ABS LBA",0,TRUE);
           Field15(8,"SD ERROR",Error14,TRUE);Field15(9,"BCD FILE READS",0,TRUE);
@@ -1069,7 +1096,7 @@ jobs:
           BASE_NAME = M8Gop
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa03
           MODULE_TYPE = DXE_DRIVER
-          VERSION_STRING = 1.6.0
+          VERSION_STRING = 1.7.0
           ENTRY_POINT = M8GopEntry
         [Sources]
           Gop.c
@@ -1274,7 +1301,7 @@ jobs:
         [Defines]
           PLATFORM_NAME = HTC_M8_UEFI
           PLATFORM_GUID = 35201062-7e8f-459e-9dca-32c62c08fa04
-          PLATFORM_VERSION = 1.6.0
+          PLATFORM_VERSION = 1.7.0
           DSC_SPECIFICATION = 0x00010005
           OUTPUT_DIRECTORY = Build/M8
           SUPPORTED_ARCHITECTURES = ARM
@@ -3041,7 +3068,7 @@ jobs:
       shell: bash
       run: |
         cat > m8_handoff.c <<'M8_SOURCE_EOF'
-        /* HTC M8 V1.6.0-dev: only a RAM handoff; nothing is written to storage. */
+        /* HTC M8 V1.7.0-dev: only a RAM handoff; nothing is written to storage. */
         #define M8_RAM_START 0x14000000U
         #define M8_RAM_END   0x18000000U
         #define M8_FD_BYTES  0x00200000U
@@ -3234,6 +3261,8 @@ jobs:
             m8_print_register("BCD hive bytes",rd32(p+40));
             fastboot_info(rd32(p+4)==rd32(p+8)?"BCD sequences match":"BCD sequences differ");
             for(i=0;i<4;i++)m8_print_register("MBR type (slots 1-4)",*((unsigned char *)0x14200200+450+16*i));
+            m8_print_register("P2 start LBA",rd32((unsigned char *)0x142003d6));
+            m8_print_register("P2 sectors",rd32((unsigned char *)0x142003da));
             meta[3]=n;meta[4]=m8_crc32(p,n);meta[5]=span;
             meta[6]=part;meta[7]=sddev->block_count;
             meta[8]=rd32((unsigned char *)0x14200200+440);
@@ -3289,7 +3318,7 @@ jobs:
             err=readboot(dst,&len);if(!err)err=readbcd(meta);bio_close(sddev);
             if(err){fastboot_fail(err);return 0;}
             meta[12]=m8_sd_base;m8_print_register("SDHC handoff",meta[12]);
-            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385350;
+            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385351;
             arch_clean_invalidate_cache_range(0x14200000,0xf00000);
             m8_print_register("BOOTMGFW CRC32",meta[11]);
             if(meta[10])fastboot_info(meta[10]==len&&!memcmp(dst,(void *)0x14f00000,len)?"EFI files identical":"EFI files differ");
@@ -3303,7 +3332,7 @@ jobs:
         static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
         {
             struct fbcon_config *fb = fbcon_display();
-            fastboot_info("HTC M8 UEFI V1.6.0-dev / RAM-only");
+            fastboot_info("HTC M8 UEFI V1.7.0-dev / RAM-only");
             fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
             fastboot_info("Arena: 0x14000000..0x17ffffff");
             fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
@@ -3351,7 +3380,7 @@ jobs:
                 start > 0xffffffffU - sz ||
                 (start < M8_RAM_END && start + sz > M8_RAM_START) ||
                 !m8_identity_range(start, start + sz)) {
-                fastboot_fail("Stage the exact V1.6.0-dev FD first"); return;
+                fastboot_fail("Stage the exact V1.7.0-dev FD first"); return;
             }
             if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
                 memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
@@ -3405,10 +3434,10 @@ jobs:
         assert marker in s
         s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-ms", cmd_m8_ms},{"oem m8-start", cmd_oem_m8_start},',1)
         s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
-        s=s.replace('Version: V0.2.2','Version: V1.6.0-dev')
+        s=s.replace('Version: V0.2.2','Version: V1.7.0-dev')
         p.write_text(s)
         M8PY
-    - name: Compile LK2nd V1.6.0-dev
+    - name: Compile LK2nd V1.7.0-dev
       shell: bash
       run: |
         cd lk2nd
@@ -3424,8 +3453,192 @@ jobs:
         cp -r M8Pkg output/ 2>/dev/null || cp -r edk2/M8Pkg output/
         cp m8_handoff.c output/
         cp fd_crc.txt output/
+        cat > output/mainos.py <<'SRC170'
+        """Local read-only Verizon M8 W6A extractor. Does not access devices."""
+        import ctypes as C, hashlib, mmap, shutil, struct, subprocess, sys, tempfile
+        from pathlib import Path
+        unit=1<<21
+        total=0x947b4000
+        def require(ok,msg):
+            if not ok: raise SystemExit(msg)
+        def run(d,work,extract):
+            require(len(d)==883449752 and d[:8]==b'Htc@egi$' and d[32:41]==b'0P6B21000','Unexpected RUU')
+            p=0xbce46e-512
+            require(d[p-512:p-504]==b'W6A%&\0\0\0','Unexpected MainOS container')
+            indices=(C.c_int*((len(d)+unit-1)//unit))(*range((len(d)+unit-1)//unit))
+            buf=C.create_string_buffer(1<<26)
+            raw=(C.c_char*len(d)).from_buffer(d)
+            chunks=[]
+            for i in range(38):
+                sig=struct.pack('<II',0x98651254,i)
+                h=p
+                if d[p:p+8]!=sig:
+                    hits=[j for j in range(p%unit,len(d)-520,unit) if d[j:j+8]==sig]
+                    if len(hits)!=1:
+                        # Use next known logical boundary to continue diagnostics.
+                        nxt={13:0x21b626a9-512,26:0x339928fd-512}.get(i)
+                        require(nxt and d[nxt:nxt+8]==struct.pack('<II',0x98651254,i+1),'Missing header %d'%i)
+                        print('Missing header',i,flush=True)
+                        chunks.append(None);p=nxt;continue
+                    h=hits[0];indices[p//unit]=h//unit
+                n=struct.unpack_from('<I',d,h+8)[0]
+                size,target=struct.unpack_from('<II',d,h+512)
+                require(n==size+8 and target==min(1<<26,total-(i<<26)) and p+512+n<=0x33b17726,'Invalid block %d'%i)
+                chunks.append((p+520,size,target));p+=512+n
+            require(p==0x33b17726,'Bad container end')
+            moves={k:d[v*unit:(v+1)*unit] for k,v in enumerate(indices) if k!=v}
+            for k,data in moves.items():
+                require(len(data)==unit,'Short extent')
+                d[k*unit:(k+1)*unit]=data
+            good=0
+            tmp=work/'incomplete.part'
+            with tmp.open('xb') as f:
+                for i,chunk in enumerate(chunks):
+                    if not chunk:continue
+                    a,n,t=chunk
+                    trial=type(indices)(*indices)
+                    status=extract(raw,len(d),a,n,t,buf,trial)
+                    if not status:indices=trial
+                    print('%02d'%i,'OK' if not status else 'FAILED',hex(a),flush=True)
+                    if not status:
+                        good+=1;f.seek(i<<26);f.write(memoryview(buf)[:t])
+            print('Decoded',good,'/38. Extent candidates',[(k,v) for k,v in enumerate(indices) if k!=v])
+            require(good==38 and len(set(indices))==len(indices),'Incomplete or ambiguous. No image exported.')
+            with tmp.open('rb') as f:
+                b=f.read(512);f.seek(-512,2)
+                require(f.tell()==total-512 and b==f.read(512) and b[3:11]==b'NTFS    ' and b[510:]==b'\x55\xaa' and b[11:14]==b'\x00\x02\x20' and (int.from_bytes(b[40:48],'little')+1)*512==total,'NTFS boot sector check failed')
+                f.seek(0)
+                with mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as m:
+                    require('MainOS'.encode('utf-16le') in m[:65536],'Wrong volume')
+                    for key in ['ntoskrnl.exe','winload.efi','SYSTEM','SOFTWARE']:
+                        print('UTF16 marker',key,m.find(key.encode('utf-16le')))
+                    print('SHA256',hashlib.sha256(m).hexdigest())
+            dest=work.parent/'MainOS-candidate.img'
+            import os
+            os.link(tmp,dest)
+            print(dest,'Structural checks only. Do not flash.')
+        if __name__=='__main__':
+            src=Path(sys.argv[1]).expanduser() if len(sys.argv)>1 else Path.home()/'Downloads/0P6B2100-VZW__001/RUU_signed_8.10.15143.154.nbh'
+            root=Path(__file__).resolve().parent
+            require(src.is_file() and src.stat().st_size==883449752,'Need original RUU at '+str(src))
+            require(shutil.disk_usage(root).free>total+200000000,'Free 3 GB on Mac first')
+            require(not (root/'MainOS-candidate.img').exists(),'Existing candidate retained')
+            with tempfile.TemporaryDirectory(dir=root) as folder:
+                w=Path(folder);lib=w/'read.so'
+                subprocess.run(['cc','-O3','-dynamiclib' if sys.platform=='darwin' else '-shared','-fPIC',str(root/'unpack.c'),'-o',str(lib)],check=True)
+                fn=C.CDLL(str(lib)).extract170
+                fn.argtypes=[C.c_void_p]+[C.c_size_t]*4+[C.c_void_p,C.c_void_p]
+                with src.open('rb') as f:
+                    d=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_COPY)
+                    run(d,w,fn)
+        SRC170
+        cat > output/unpack.c <<'SRC170'
+        // M8 W6A block reader, MSB-first canonical Huffman/LZ stream
+        #include <stdint.h>
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include <string.h>
+        #include <setjmp.h>
+        static jmp_buf fail;
+        static unsigned char *b,*out;
+        static size_t pos,end,used;
+        #define check(x) do{if(!(x))longjmp(fail,1);}while(0)
+        static unsigned bits(unsigned k){
+         check(k<=24&&pos+k<=end);
+         unsigned v=0;
+         while(k){unsigned w=8-(pos&7);if(w>k)w=k;
+         v=(v<<w)|((b[pos/8]>>(8-(pos&7)-w))&((1u<<w)-1));pos+=w;k-=w;}
+         return v;
+        }
+        typedef struct {int single,count[17],first[17],base[17],sym[510];} Tree;
+        static Tree pt,ct;
+        static void init(Tree *t,int *l,int n){
+         memset(t,0,sizeof *t);t->single=-1;
+         for(int i=0;i<n;i++){check(l[i]<=16);t->count[l[i]]++;}
+         int c=0,j=0;
+         for(int k=1;k<=16;k++){
+         t->first[k]=c;t->base[k]=j;
+         for(int i=0;i<n;i++)if(l[i]==k)t->sym[j++]=i;
+         c=(c+t->count[k])*2;}
+         check(c==131072);
+        }
+        static int sym(Tree *t){
+         if(t->single>=0)return t->single;
+         int v=0;
+         for(int k=1;k<=16;k++){
+         v=v*2+bits(1);int a=v-t->first[k];
+         if(a>=0&&a<t->count[k])return t->sym[t->base[k]+a];}
+         longjmp(fail,1);
+        }
+        static void table(Tree *t,int n,int k,int mode){
+         int len[510]={0},m=bits(k),i=0;check(m<=n);
+         if(!m){t->single=bits(k);check(t->single<n);return;}
+         while(i<m){
+         if(mode==1){int x=sym(&pt);
+         if(x<3)i+=x==0?1:x==1?bits(4)+3:bits(9)+20;
+         else len[i++]=x-2;
+         }else{int x=bits(3);if(x==7)while(bits(1)){x++;check(x<=16);}
+         len[i++]=x;if(mode==0&&i==3)i+=bits(2);}
+         check(i<=n);}
+         init(t,len,n);
+        }
+        static size_t cp,cu,bound,limit;
+        static int decode(size_t size,size_t target,int pk,int retry){
+         pos=retry?cp:0;used=retry?cu:0;end=size*8;
+         if(setjmp(fail))return 0;
+         while(used<target){
+         if(!retry && pos/8<bound){cp=pos;cu=used;}
+         if(retry && pos/8>limit)return 1;
+         unsigned count=bits(16);if(!count)count=65536;
+         table(&pt,19,5,0);table(&ct,510,9,1);table(&pt,pk==4?16:31,pk,2);
+         while(count--&&used<target){
+         int c=sym(&ct);
+         if(c<256)out[used++]=c;
+         else {unsigned k=sym(&pt);check(k<=24);
+         size_t d=1+(k?(1u<<(k-1))+bits(k-1):0),n=c-253;
+         check(d<=used&&n<=target-used);
+         while(n--){out[used]=out[used-d];used++;}}
+         }}
+         return end-pos<=32;
+        }
+
+        // Test alternative physical extents only at a failed 2 MiB boundary.
+        // Candidate must also decode successive complete Huffman tables.
+        #define UNIT 2097152UL
+        int extract170(unsigned char *rom,size_t length,size_t start,size_t size,size_t target,unsigned char *dst,int *map){
+         if(!target||target>67108864||!size||size>80000000||start>length||size>length-start)return -1;
+         b=malloc(size);if(!b)return -1;
+         memcpy(b,rom+start,size);out=dst;
+         size_t prev=0;
+         for(int step=0;step<40;step++){
+           bound=0;
+           if(decode(size,target,5,0)){free(b);return 0;}
+           size_t at=start+pos/8,cut=at/UNIT*UNIT;
+           if(cut<=start||cut<=prev||at-cut>131072||cut>=start+size)break;
+           prev=cut;bound=cut-start;
+           cp=cu=0;
+           decode(size,target,5,0);
+           size_t n=size-bound;if(n>UNIT)n=UNIT;
+           limit=bound+131072;
+           int hit=-1;
+           for(size_t j=0;j+n<=length;j+=UNIT){
+             if(j==cut)continue;
+             size_t probe=n<262144?n:262144;
+             memcpy(b+bound,rom+j,probe);
+             if(decode(bound+probe,target,5,1)){
+               if(hit>=0){hit=-2;break;}
+               hit=(int)(j/UNIT);
+             }
+           }
+           if(hit<0)break;
+           map[cut/UNIT]=hit;
+           memcpy(b+bound,rom+(size_t)hit*UNIT,n);
+         }
+         free(b);return 1;
+        }
+        SRC170
         cat > output/README.txt <<'M8EOF'
-        HTC M8 UEFI V1.6.0-dev -- native ARM32 EDK2 RAM prototype
+        HTC M8 UEFI V1.7.0-dev -- native ARM32 EDK2 RAM prototype
         Experimental; successful build does not mean successful hardware execution.
         Do not flash M8_UEFI.fd, QEMU_EFI.fd, or any stock NBH.
         Start LK2nd using your already verified non-permanent boot method.
@@ -3444,8 +3657,8 @@ jobs:
         Screen bands from top: white=LK jump, blue=SEC C entry,
         cyan=EDK2 MMU setup returned, yellow=GOP DXE driver entry,
         green=real GOP installation/query/fill/readback passed. Red=failure.
-        Magenta=LoadImage attempted, second cyan=StartImage call site. Red/green return band and 32 status bits. Read-only snapshot of BOOTARM, BCD and optional bootmgfw.efi. Read-only SDCC2 CMD17 after MBR self-test. Cache fallback on errors. No native writes. BCD aliases are diagnostic. Block IO misses return errors. No ACPI or MainOS.
-        V1.6 BOOTMGFW or BOOTARM shows the loaded image base, not a return code. START RETURN is the actual status.
+        Magenta=LoadImage attempted, second cyan=StartImage call site. Red/green return band and 32 status bits. Read-only snapshot of BOOTARM, BCD and optional bootmgfw.efi. Read-only SDCC2 CMD17 after MBR self-test. Cache fallback on errors. No native writes. BCD aliases are diagnostic. Block IO misses return errors. No ACPI or bundled MainOS. P2 NTFS IO: 8000000E absent, 0 registered read-only Block/Disk I/O, no NTFS file driver. Run python3 mainos.py on Mac with the original local Verizon RUU before planning any storage changes. Never flash the resulting candidate.
+        V1.7 BOOTMGFW or BOOTARM shows the loaded image base, not a return code. START RETURN is the actual status.
         Early bands may be overwritten by the minimal 80x25 output console. Fixed panel samples frequent callbacks at up to 10 Hz. GET TIME OK counts GetTime calls. Time is estimated from host UTC at handoff with a few seconds of startup lag. Omitting the epoch leaves the original GetTime in place. No RTC writes or persistent runtime clock. BCD SECTORS counts successful block reads overlapping staged BCD data, not parsing.
         01 LocateProtocol, 02 HandleProtocol, 03 OpenProtocol, 04 WaitForEvent, 05 SetTimer, 06 Stall (TimerLib), 07 CheckEvent,
         08 SetWatchdogTimer, 09 LoadImage, 0A GetMemoryMap, 0B ExitBootServices. No periodic interrupt driver. Volume keys on release: up/down arrows, both short Enter, both >=1s Esc. Extra FAT paths support direct reads only, no extra directory enumeration.
@@ -3470,7 +3683,7 @@ jobs:
         fastboot oem display-auto-refresh
         info=$(fastboot oem m8-info 2>&1) || { echo "$info"; exit 1; }
         echo "$info"
-        for flag in "V1.6.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
+        for flag in "V1.7.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
           echo "$info" | grep -Fq "$flag" || exit 1
         done
         fastboot oem m8-sd
@@ -3478,9 +3691,9 @@ jobs:
         fastboot oem "$mode" CONFIRM "$(date -u +%s)"
         RUN160
         (cd output && sha256sum lk2nd.img M8_UEFI.fd > SHA256SUMS.txt)
-    - name: Upload V1.6.0-dev native prototype
+    - name: Upload V1.7.0-dev native prototype
       uses: actions/upload-artifact@v4
       with:
-        name: HTC-M8-UEFI-V1.6.0-dev
+        name: HTC-M8-UEFI-V1.7.0-dev
         path: output/
         if-no-files-found: error
