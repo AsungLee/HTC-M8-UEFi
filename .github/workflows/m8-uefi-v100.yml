@@ -1,4 +1,4 @@
-name: HTC M8 UEFI V1.1.1-dev
+name: HTC M8 UEFI V1.2.0-dev
 'on':
   workflow_dispatch: {}
   push:
@@ -184,6 +184,141 @@ jobs:
           Row+=54;
           __asm__ volatile ("dsb sy" ::: "memory");
         }
+        #include <Protocol/SimpleTextOut.h>
+        #include <Library/TimerLib.h>
+        STATIC EFI_BOOT_SERVICES Saved8;
+        STATIC UINTN Calls8, Last8, LastArg8;
+        STATIC UINTN Trace8(UINTN Id,CONST CHAR8 *Name,UINTN Arg){
+          Last8=Id;LastArg8=Arg;Calls8++;
+          if(Calls8<20 || (Calls8 & (Calls8-1))==0)Line(Name,Arg);
+          return Calls8;
+        }
+        STATIC EFI_STATUS EFIAPI Locate8(EFI_GUID *G,VOID *Reg,VOID **Out){
+          Trace8(1,"01 LOCATE",G?G->Data1:0);
+          return Saved8.LocateProtocol(G,Reg,Out);
+        }
+        STATIC EFI_STATUS EFIAPI Handle8(EFI_HANDLE H,EFI_GUID *G,VOID **Out){
+          Trace8(2,"02 HANDLE",G?G->Data1:0);
+          return Saved8.HandleProtocol(H,G,Out);
+        }
+        STATIC EFI_STATUS EFIAPI Open8(EFI_HANDLE H,EFI_GUID *G,VOID **Out,EFI_HANDLE A,EFI_HANDLE C,UINT32 Attr){
+          Trace8(3,"03 OPEN PROTOCOL",G?G->Data1:0);
+          return Saved8.OpenProtocol(H,G,Out,A,C,Attr);
+        }
+        STATIC EFI_STATUS EFIAPI Wait8(UINTN Count,EFI_EVENT *Events,UINTN *Index){
+          Trace8(4,"04 WAIT EVENTS",Count);
+          return Saved8.WaitForEvent(Count,Events,Index);
+        }
+        STATIC EFI_STATUS EFIAPI Timer8(EFI_EVENT E,EFI_TIMER_DELAY Type,UINT64 When){
+          Trace8(5,"05 TIMER 100NS",(UINTN)When);
+          return Saved8.SetTimer(E,Type,When);
+        }
+        STATIC EFI_STATUS EFIAPI Delay8(UINTN Us){
+          Trace8(6,"06 STALL US",Us);
+          MicroSecondDelay(Us);
+          return EFI_SUCCESS;
+        }
+        STATIC EFI_STATUS EFIAPI Check8(EFI_EVENT E){
+          Trace8(7,"07 CHECK EVENT",(UINTN)E);
+          return Saved8.CheckEvent(E);
+        }
+        STATIC EFI_STATUS EFIAPI Watch8(UINTN Sec,UINT64 Code,UINTN N,CHAR16 *Text){
+          Trace8(8,"08 WATCHDOG SEC",Sec);
+          return Saved8.SetWatchdogTimer(Sec,Code,N,Text);
+        }
+        STATIC EFI_STATUS EFIAPI Load8(BOOLEAN Policy,EFI_HANDLE P,EFI_DEVICE_PATH_PROTOCOL *Path,VOID *Buf,UINTN N,EFI_HANDLE *H){
+          Trace8(9,"09 LOAD CHILD",N);
+          return Saved8.LoadImage(Policy,P,Path,Buf,N,H);
+        }
+        STATIC EFI_STATUS EFIAPI Map8(UINTN *N,EFI_MEMORY_DESCRIPTOR *Map,UINTN *Key,UINTN *Size,UINT32 *Ver){
+          Trace8(10,"0A MEMORY MAP",N?*N:0);
+          return Saved8.GetMemoryMap(N,Map,Key,Size,Ver);
+        }
+        STATIC EFI_STATUS EFIAPI Leave8(EFI_HANDLE H,UINTN Key){
+          Trace8(11,"0B EXIT BOOT",Key);
+          return Saved8.ExitBootServices(H,Key);
+        }
+        STATIC VOID Crc8(EFI_TABLE_HEADER *H){
+          UINT32 Sum=~0U;UINTN I,J;
+          H->CRC32=0;
+          for(I=0;I<H->HeaderSize;I++){
+            Sum^=((UINT8 *)H)[I];
+            for(J=0;J<8;J++)Sum=(Sum>>1)^(0xedb88320U&(0U-(Sum&1U)));
+          }
+          H->CRC32=~Sum;
+        }
+        STATIC VOID EFIAPI Fault8(UINT32 Kind,UINT32 Link,UINT32 Ps){
+          UINT32 D,F,I,A;
+          __asm__ volatile("mrc p15,0,%0,c5,c0,0\n mrc p15,0,%1,c6,c0,0\n mrc p15,0,%2,c5,c0,1\n mrc p15,0,%3,c6,c0,2":"=r"(D),"=r"(F),"=r"(I),"=r"(A));
+          Band(7,0xf800);Row=1280;
+          Line(Kind==4?"DATA ABORT":Kind==3?"PREFETCH ABORT":Kind==1?"UNDEFINED":"EXCEPTION",Kind);
+          Line("EXCEPTION LR",Link);
+          if(Kind==3||Kind==4)Line("FAULT PC",Link-(Kind==4?8:4));
+          Line("SPSR",Ps);Line("DFSR",D);Line("DFAR",F);Line("IFSR",I);Line("IFAR",A);
+          Line("LAST SERVICE",Last8);Line("LAST ARG",LastArg8);Line("CALL COUNT",Calls8);
+          CpuDeadLoop();
+        }
+        STATIC SIMPLE_TEXT_OUTPUT_MODE Mode8={1,0,7,0,0,FALSE};
+        typedef EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL TXT8;
+        STATIC EFI_STATUS EFIAPI Clear8(TXT8 *P){
+          UINTN I;
+          for(I=0;I<1080*300;I++)mFb[I]=0;
+          Mode8.CursorColumn=Mode8.CursorRow=0;
+          return EFI_SUCCESS;
+        }
+        STATIC EFI_STATUS EFIAPI Reset8(TXT8 *P,BOOLEAN E){return Clear8(P);}
+        STATIC EFI_STATUS EFIAPI Text8(TXT8 *P,CHAR16 *T){
+          UINTN X,Y,C;
+          if(!T)return EFI_INVALID_PARAMETER;
+          while(*T){
+            C=*T++;
+            if(C==13){Mode8.CursorColumn=0;continue;}
+            if(C==8){if(Mode8.CursorColumn)Mode8.CursorColumn--;continue;}
+            if(C==10){Mode8.CursorRow=(Mode8.CursorRow+1)%25;continue;}
+            if(C>126||C<32)C='?';
+            for(Y=0;Y<12;Y++)for(X=0;X<8;X++)
+              mFb[(Mode8.CursorRow*12+Y)*1080+Mode8.CursorColumn*8+X]=(Font[C][Y]&(128>>X))?0xffff:0;
+            if(++Mode8.CursorColumn==80){Mode8.CursorColumn=0;Mode8.CursorRow=(Mode8.CursorRow+1)%25;}
+          }
+          __asm__ volatile("dsb sy" ::: "memory");
+          return EFI_SUCCESS;
+        }
+        STATIC EFI_STATUS EFIAPI Test8(TXT8 *P,CHAR16 *T){if(!T)return EFI_INVALID_PARAMETER;while(*T)if(*T++>126)return EFI_UNSUPPORTED;return EFI_SUCCESS;}
+        STATIC EFI_STATUS EFIAPI Query8(TXT8 *P,UINTN N,UINTN *X,UINTN *Y){if(N)return EFI_UNSUPPORTED;*X=80;*Y=25;return EFI_SUCCESS;}
+        STATIC EFI_STATUS EFIAPI Set8(TXT8 *P,UINTN N){return N?EFI_UNSUPPORTED:Clear8(P);}
+        STATIC EFI_STATUS EFIAPI Attr8(TXT8 *P,UINTN N){if(N>127)return EFI_UNSUPPORTED;Mode8.Attribute=N;return EFI_SUCCESS;}
+        STATIC EFI_STATUS EFIAPI Pos8(TXT8 *P,UINTN X,UINTN Y){if(X>=80||Y>=25)return EFI_UNSUPPORTED;Mode8.CursorColumn=X;Mode8.CursorRow=Y;return EFI_SUCCESS;}
+        STATIC EFI_STATUS EFIAPI Cursor8(TXT8 *P,BOOLEAN V){Mode8.CursorVisible=V;return EFI_SUCCESS;}
+        STATIC TXT8 Con8={Reset8,Text8,Test8,Query8,Set8,Attr8,Clear8,Pos8,Cursor8,&Mode8};
+        STATIC EFI_STATUS Prepare8(VOID){
+          EFI_HANDLE H=NULL;EFI_STATUS S;
+          volatile UINT32 *Box=(volatile UINT32 *)0x14200040;
+          UINT32 V=Box[1],ReadBack;
+          UINTN Tick;
+          Line("VECTOR BASE",V);
+          if(V<M8_FD||V>=M8_TOP||(V&31))return EFI_LOAD_ERROR;
+          Box[0]=(UINT32)(UINTN)Fault8;
+          __asm__ volatile("dsb sy\n mcr p15,0,%1,c12,c0,0\n isb\n mrc p15,0,%0,c12,c0,0":"=r"(ReadBack):"r"(V):"memory");
+          if(ReadBack!=V)return EFI_DEVICE_ERROR;
+          S=gBS->InstallMultipleProtocolInterfaces(&H,&gEfiSimpleTextOutProtocolGuid,&Con8,NULL);
+          Line("CONSOLE",S);
+          if(EFI_ERROR(S))return S;
+          gST->ConOut=gST->StdErr=&Con8;
+          gST->ConsoleOutHandle=gST->StandardErrorHandle=H;
+          Crc8(&gST->Hdr);
+          Line("TIMER BEGIN",0);
+          Tick=(UINTN)GetPerformanceCounter();
+          MicroSecondDelay(1000);
+          Line("1MS TICKS",(UINTN)GetPerformanceCounter()-Tick);
+          return EFI_SUCCESS;
+        }
+        STATIC VOID Hook8(VOID){
+          CopyMem(&Saved8,gBS,sizeof Saved8);
+          gBS->LocateProtocol=Locate8;gBS->HandleProtocol=Handle8;gBS->OpenProtocol=Open8;
+          gBS->WaitForEvent=Wait8;gBS->SetTimer=Timer8;gBS->Stall=Delay8;gBS->CheckEvent=Check8;
+          gBS->SetWatchdogTimer=Watch8;gBS->LoadImage=Load8;gBS->GetMemoryMap=Map8;gBS->ExitBootServices=Leave8;
+          Crc8(&gBS->Hdr);
+        }
         STATIC EFI_BLOCK_IO_MEDIA Media;
         STATIC EFI_STATUS EFIAPI ResetB(EFI_BLOCK_IO_PROTOCOL *P,BOOLEAN E){return EFI_SUCCESS;}
         STATIC EFI_STATUS EFIAPI FlushB(EFI_BLOCK_IO_PROTOCOL *P){return EFI_SUCCESS;}
@@ -251,7 +386,7 @@ jobs:
           }
           if(*N>L-A->Pos)*N=L-A->Pos;
           if(*N)CopyMem(B,(UINT8 *)(I==3?0x14201000:0x14400000)+A->Pos,*N);
-          if(I==6&&*N)BcdReads++;
+          if(I==6&&*N){BcdReads++;if(BcdReads==1)Line("BCD READ BYTES",*N);}
           A->Pos+=*N;return EFI_SUCCESS;
         }
         STATIC EFI_STATUS EFIAPI WriteF(EFI_FILE_PROTOCOL *F,UINTN *N,VOID *B){return EFI_WRITE_PROTECTED;}
@@ -295,7 +430,7 @@ jobs:
           UINTN I,N=4,Z=0;
           CHAR16 *Exit=NULL;
           UINT32 Sig=0;
-          Line("HTC M8 V1.1.1",M[0]);
+          Line("HTC M8 V1.2.0",M[0]);
           if(M[0]!=0x4d385345||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
           for(I=0;I<2;I++){
             UINT32 Sum=~0U;UINTN J,K;
@@ -311,6 +446,7 @@ jobs:
           R->Close(R);if(EFI_ERROR(S))return S;
           S=B->Read(B,&N,&Sig);B->Close(B);Line("BCD HEADER",Sig);
           if(EFI_ERROR(S)||Sig!=0x66676572)return EFI_VOLUME_CORRUPTED;
+          S=Prepare8();if(EFI_ERROR(S))return S;
           Path=FileDevicePath(H,L"\\EFI\\BOOT\\BOOTARM.EFI");
           if(!Path)return EFI_OUT_OF_RESOURCES;
           Band(5,0xf81f);
@@ -320,8 +456,10 @@ jobs:
           if(EFI_ERROR(S))return S;
           Line("DEVICE MATCH",L->DeviceHandle==H);
           if(L->DeviceHandle!=H||!L->FilePath)return EFI_INVALID_PARAMETER;
-          Band(6,0x07ff);Opens=Miss=BcdReads=0;Line("START IMAGE",0);
+          Band(6,0x07ff);Opens=Miss=BcdReads=0;Hook8();Line("START CALL",(UINTN)L->ImageBase);
           S=gBS->StartImage(C,&Z,&Exit);
+          CopyMem(gBS,&Saved8,sizeof Saved8);
+          Line("LAST SERVICE",Last8);Line("CALL COUNT",Calls8);
           Line("START RETURN",S);Line("FILE OPENS",Opens);Line("BCD READS",BcdReads);Line("BLOCK MISSES",Miss);Line("EXIT BYTES",Z);
           if(Exit){
             CHAR8 Msg[21];
@@ -376,7 +514,7 @@ jobs:
           BASE_NAME = M8Gop
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa03
           MODULE_TYPE = DXE_DRIVER
-          VERSION_STRING = 1.1.1
+          VERSION_STRING = 1.2.0
           ENTRY_POINT = M8GopEntry
         [Sources]
           Gop.c
@@ -390,10 +528,12 @@ jobs:
           UefiBootServicesTableLib
           UefiDriverEntryPoint
           PrintLib
+          TimerLib
         [Guids]
           gEfiFileInfoGuid
           gEfiFileSystemInfoGuid
         [Protocols]
+          gEfiSimpleTextOutProtocolGuid
           gEfiDevicePathProtocolGuid
           gEfiLoadedImageProtocolGuid
           gEfiBlockIoProtocolGuid
@@ -577,7 +717,7 @@ jobs:
         [Defines]
           PLATFORM_NAME = HTC_M8_UEFI
           PLATFORM_GUID = 35201062-7e8f-459e-9dca-32c62c08fa04
-          PLATFORM_VERSION = 1.1.1
+          PLATFORM_VERSION = 1.2.0
           DSC_SPECIFICATION = 0x00010005
           OUTPUT_DIRECTORY = Build/M8
           SUPPORTED_ARCHITECTURES = ARM
@@ -705,20 +845,55 @@ jobs:
           cpsid aif
           ldr sp, =M8_TOP
           adr r0, M8Vectors
+          ldr r1, =0x14200040
+          mov r2, #0
+          str r2, [r1]
+          str r0, [r1,#4]
           mcr p15, 0, r0, c12, c0, 0
           isb
           bl ASM_PFX(M8SecMain)
         1: b 1b
           .balign 32
         M8Vectors:
-          b .
-          b .
-          b .
-          b .
-          b .
-          b .
-          b .
-          b .
+          b 1b
+          b Undefined8
+          b Svc8
+          b Prefetch8
+          b Data8
+          b 1b
+          b Irq8
+          b Fiq8
+        Undefined8:
+          mov r0,#1
+          b Trap8
+        Svc8:
+          mov r0,#2
+          b Trap8
+        Prefetch8:
+          mov r0,#3
+          b Trap8
+        Data8:
+          mov r0,#4
+          b Trap8
+        Irq8:
+          mov r0,#6
+          b Trap8
+        Fiq8:
+          mov r0,#7
+        Trap8:
+          cpsid aif
+          mov r1,lr
+          mrs r2,spsr
+          ldr r3,=0x14200040
+          ldr r4,[r3]
+          cmp r4,#0
+          beq 1b
+          mov r5,#0
+          str r5,[r3]
+          dsb sy
+          /* Emergency stack above the sector tags, below the sector cache. */
+          ldr sp,=0x14700000
+          bx r4
           .ltorg
         M8_SOURCE_EOF
         cat > edk2/M8Pkg/Sec/M8Sec.inf <<'M8_SOURCE_EOF'
@@ -2294,7 +2469,7 @@ jobs:
       shell: bash
       run: |
         cat > m8_handoff.c <<'M8_SOURCE_EOF'
-        /* HTC M8 V1.1.1-dev: only a RAM handoff; nothing is written to storage. */
+        /* HTC M8 V1.2.0-dev: only a RAM handoff; nothing is written to storage. */
         #define M8_RAM_START 0x14000000U
         #define M8_RAM_END   0x18000000U
         #define M8_FD_BYTES  0x00200000U
@@ -2527,7 +2702,7 @@ jobs:
         static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
         {
             struct fbcon_config *fb = fbcon_display();
-            fastboot_info("HTC M8 UEFI V1.1.1-dev / RAM-only");
+            fastboot_info("HTC M8 UEFI V1.2.0-dev / RAM-only");
             fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
             fastboot_info("Arena: 0x14000000..0x17ffffff");
             fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
@@ -2559,7 +2734,7 @@ jobs:
                 start > 0xffffffffU - sz ||
                 (start < M8_RAM_END && start + sz > M8_RAM_START) ||
                 !m8_identity_range(start, start + sz)) {
-                fastboot_fail("Stage the exact V1.1.1-dev FD first"); return;
+                fastboot_fail("Stage the exact V1.2.0-dev FD first"); return;
             }
             if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
                 memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
@@ -2576,7 +2751,7 @@ jobs:
             enter_critical_section();
             __asm__ volatile("cpsid aif" ::: "memory");
             qtimer_uninit();
-            for (i = 0; i < 1080U*400U; ++i)
+            for (i = 0; i < 1080U*1920U; ++i)
                 pixels[i] = i < 1080U*80U ? 0xffffU : 0;
             arch_clean_invalidate_cache_range(M8_FB_START, M8_FB_BYTES);
             arch_disable_cache(UCACHE);
@@ -2601,10 +2776,10 @@ jobs:
         assert marker in s
         s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-start", cmd_oem_m8_start},',1)
         s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
-        s=s.replace('Version: V0.2.2','Version: V1.1.1-dev')
+        s=s.replace('Version: V0.2.2','Version: V1.2.0-dev')
         p.write_text(s)
         M8PY
-    - name: Compile LK2nd V1.1.1-dev
+    - name: Compile LK2nd V1.2.0-dev
       shell: bash
       run: |
         cd lk2nd
@@ -2621,7 +2796,7 @@ jobs:
         cp m8_handoff.c output/
         cp fd_crc.txt output/
         cat > output/README.txt <<'M8EOF'
-        HTC M8 UEFI V1.1.1-dev -- native ARM32 EDK2 RAM prototype
+        HTC M8 UEFI V1.2.0-dev -- native ARM32 EDK2 RAM prototype
         Experimental; successful build does not mean successful hardware execution.
         Do not flash M8_UEFI.fd, QEMU_EFI.fd, or any stock NBH.
         Start LK2nd using your already verified non-permanent boot method.
@@ -2638,12 +2813,17 @@ jobs:
         cyan=EDK2 MMU setup returned, yellow=GOP DXE driver entry,
         green=real GOP installation/query/fill/readback passed. Red=failure.
         Magenta=LoadImage attempted, second cyan=StartImage call site. Red/green return band and 32 status bits. Read-only BOOTARM and BCD snapshot only. Block IO misses return errors. No ACPI or MainOS.
+        START CALL shows the loaded image base, not a return code. START RETURN is the actual status.
+        Early bands may be overwritten by the minimal 80x25 output console. Service trace samples first 19 calls then powers of two.
+        01 LocateProtocol, 02 HandleProtocol, 03 OpenProtocol, 04 WaitForEvent, 05 SetTimer, 06 Stall (TimerLib), 07 CheckEvent,
+        08 SetWatchdogTimer, 09 LoadImage, 0A GetMemoryMap, 0B ExitBootServices. No periodic interrupt driver or console input.
+        Fault display uses the SEC vectors while VBAR remains installed. Capture the full screen before restart.
         Do not mistake staged image checksum for signature verification.
         M8EOF
         (cd output && sha256sum lk2nd.img M8_UEFI.fd > SHA256SUMS.txt)
-    - name: Upload V1.1.1-dev native prototype
+    - name: Upload V1.2.0-dev native prototype
       uses: actions/upload-artifact@v4
       with:
-        name: HTC-M8-UEFI-V1.1.1-dev
+        name: HTC-M8-UEFI-V1.2.0-dev
         path: output/
         if-no-files-found: error
