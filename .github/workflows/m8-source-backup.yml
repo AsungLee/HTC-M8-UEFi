@@ -3,7 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/m8-source-backup.yml']
+    paths:
+      - .github/workflows/m8-source-backup.yml
+      - .github/workflows/m8-uefi-v100.yml
 permissions:
   contents: read
 jobs:

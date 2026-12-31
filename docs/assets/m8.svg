@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 416" width="1240" height="416" role="img" aria-labelledby="title desc">
+<title id="title">HTC One M8 · UEFI</title><desc id="desc">An illustrated One M8 displays the last verified UEFI handoff and memory readings.</desc>
+<defs>
+ <linearGradient id="bk" x2="1" y2=".6"><stop stop-color="#0c1724"/><stop offset="1" stop-color="#103d45"/></linearGradient>
+ <linearGradient id="metal"><stop stop-color="#596870"/><stop offset=".04" stop-color="#e6eaed"/><stop offset=".44" stop-color="#87949f"/><stop offset=".92" stop-color="#c8d1d6"/><stop offset="1" stop-color="#647e8a"/></linearGradient>
+ <pattern id="grill" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="2.5" cy="2.5" r="1.42" fill="#213441"/></pattern>
+ <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M0 32V0H32" stroke="#80e8d5" opacity=".1" fill="none"/></pattern>
+ <clipPath id="clip"><rect width="1240" height="416" rx="23"/></clipPath>
+</defs>
+<g clip-path="url(#clip)">
+ <rect width="1240" height="416" fill="url(#bk)"/>
+ <rect x="688" width="552" height="416" fill="url(#grid)"/>
+ <g fill="none" stroke="#51d0bc" opacity=".45" stroke-width="2"><path d="M680 306h48l56-56h48m-152 70h57l56-56h45m-158 70h65l56-56h37M1170 132h32l40-40m-75 56h42l35-35"/><circle cx="675" cy="306" r="4"/><circle cx="675" cy="320" r="4"/><circle cx="675" cy="334" r="4"/></g>
+ <g font-family="Arial,DejaVu Sans,sans-serif">
+ <path d="M66 64h45" stroke="#62ecd2" stroke-width="5"/><text x="130" y="71" font-size="19" font-weight="bold" letter-spacing="3.4" fill="#70f1db">ARM32  /  MSM8974</text>
+ <text x="58" y="179" font-size="88" font-weight="bold" letter-spacing="-4" fill="#f5f9ff">HTC One M8</text>
+ <text x="58" y="267" font-size="88" font-weight="bold" letter-spacing="-3" fill="#77efd9">UEFI</text>
+ <text x="65" y="350" font-size="25" fill="#cedeeb">Windows Phone 8.1  ·  microSD boot experiment</text>
+ </g>
+ <g transform="translate(800,22) rotate(6,180,220)">
+ <rect x="-5" y="4" width="348" height="670" rx="46" fill="#04111a" opacity=".65"/>
+ <rect width="336" height="655" rx="42" fill="url(#metal)" stroke="#d8e4e8" stroke-width="2"/>
+ <rect x="72" y="23" width="143" height="15" rx="5" fill="url(#grill)"/><circle cx="278" cy="30" r="13" fill="#283c46"/><circle cx="278" cy="30" r="7" fill="#0b1a25"/><circle cx="243" cy="30" r="4" fill="#40555f"/>
+ <path fill="#050c15" d="M1 54h334v520H1z"/><rect x="17" y="73" width="302" height="440" fill="#102131"/>
+ <g stroke-width="14"><path stroke="#e5f4fc" d="M17 80h302"/><path stroke="#477dff" d="M17 94h302"/><path stroke="#48dcef" d="M17 108h302"/><path stroke="#fff57d" d="M17 122h302"/><path stroke="#57e695" d="M17 136h302"/><path stroke="#df74de" d="M17 150h302"/></g>
+ <g font-family="DejaVu Sans Mono,monospace" font-size="16" fill="#f3faff"><text x="35" y="200" fill="#77efd9" font-weight="bold" font-size="20">EBS RETURN OK</text>
+ <path d="M35 220h266" stroke="#3d606a"/>
+ <text x="35" y="254">STATUS</text><text x="35" y="288">FREE MIB</text><text x="35" y="322">MAINOS SECTORS</text><text x="35" y="356">SD ERROR</text>
+ <g fill="#77efd9" text-anchor="end"><text x="301" y="254">00000000</text><text x="301" y="288">000001C9</text><text x="301" y="322">0000A1C0</text><text x="301" y="356">00000000</text></g></g>
+ </g>
+</g></svg>

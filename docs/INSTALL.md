@@ -1,0 +1,71 @@
+[專案首頁](../README.md)　/　[開機演示](DEMO.md)　/　[版本紀錄](../CHANGELOG.md)
+
+# 從 Mac 暫時啟動 HTC One M8
+
+這套流程會在 RAM 執行實驗韌體。已有可用的 RM-1045 V2 測試卡，直接從第 1 節開始。只有第一次準備新卡才需要文末的映像步驟。
+
+> [!WARNING]
+> 請先備份手機與卡片資料。只在能自行進入原廠 FASTBOOT USB、已允許暫時開機且可復原的測試機上操作。不要把 ROM、FD 或開機映像刷入手機。這套流程不驗證外部 EFI 簽章，請使用可信的測試媒體。
+
+## 1　確認機型與測試包
+
+1. 在 Mac 上準備 Bash、`shasum` 和 Android SDK Platform-Tools 的 `fastboot`。製作映像另需 Python 3。
+2. 到 [M8 建置頁](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml)，開啟成功的 **HTC M8 UEFI V2.6.0-dev**，選擇提交 `79af35c2`（執行編號 `52961669989`）的成品，在 Artifacts 下載並解壓縮。若成品已到期，維護者可在相同版本的分支使用 **Run workflow** 重新建置。請勿混用不同建置的檔案。
+3. 關機後插入測試卡。從 HTC 開機選單選擇 **FASTBOOT**，以 USB 連到 Mac。螢幕應顯示 **FASTBOOT USB**。只接一台測試機。
+4. 在終端機確認裝置。若第一行列出多台裝置，先拔掉其他裝置。
+
+```bash
+fastboot devices
+fastboot getvar product
+fastboot getvar modelid
+```
+
+這版只接受 `product` 為 `m8_ul`、`modelid` 為 `0P6B11000` 的 Android 版 M8。若顯示 `LK2ND_MSM8974`，手機已在第二階段，先回到原廠 FASTBOOT USB。
+
+## 2　啟動 Windows EFI 測試
+
+```bash
+cd ~/Downloads/HTC-M8-UEFI-V2.6.0-dev &&
+shasum -a 256 -c SHA256SUMS.txt &&
+bash m8.sh efi
+```
+
+`m8.sh` 會校驗兩個韌體檔和兩個腳本，確認機型，在 RAM 啟動載入器。USB 會重新列舉一次。腳本辨識到第二階段後，再檢查記憶體、顯示、卡片和 BCD，並傳送配對的 FD。使用電腦當下的 UTC 時間初始化時鐘。
+
+新入口使用卡上現有的 `\Windows\Boot\EFI\BOOTMGFW.EFI`。透過 UEFI 的 `LoadImage` 和 `StartImage` 執行，保留實際的裝置與檔案路徑。檔案缺失或內容不符就停止，沒有自動切換到另一份 EFI。
+
+看到 USB 即將斷線的訊息後，請看[手機畫面判讀](DEMO.md)。此時不必重插 USB，也不要再執行 `fastboot stage`。
+
+## 3　同一張卡交叉測試
+
+每次只執行一種模式。要切換模式，先讓手機重新回到原廠 FASTBOOT USB。保留相同卡片、測試包和供電方式。
+
+| 目的 | 在解壓目錄執行 |
+|---|---|
+| 比對原本的 BOOTARM 路徑 | `bash m8.sh lumia` |
+| 比對 BOOTARM 的純 BLT 顯示 | `bash m8.sh lumia-blt` |
+
+舊版的 `ms` 會尋找 `\EFI\Microsoft\Boot\bootmgfw.efi`。這份 RM-1045 ESP 在該位置沒有此檔案。請保留原始目錄，不必更名或複製它。
+
+## 初次製卡才需要的步驟
+
+本專案使用同平台 Lumia RM-1045 的特定測試資料，作業系統由測試者自行準備。以下工具只接受兩個已擷取的分割區映像，無法直接讀取 FFU 或 HTC NBH。
+
+先將這兩個檔案放進 `~/Downloads/M8-Lumia-v2/`。請保留副檔名。確認有至少 3 GB 額外可用空間，且未放入同名輸出檔。
+
+| 檔案 | 位元組 | 預期 SHA-256 |
+|---|---:|---|
+| `EFIESP.img.partial` | 33,554,432 | `7cd8a47c425d53d5ca455096844e9ef40e4b16868f7e9caf1c5ef07b3fa31904` |
+| `MainOS.img` | 2,753,560,576 | `cf87529ecf9f9db106a5da9fc0a37ac645f00b2486e54a33bbc1455abde00de7` |
+
+```bash
+cd ~/Downloads/HTC-M8-UEFI-V2.6.0-dev &&
+shasum -a 256 -c SHA256SUMS.txt &&
+bash m8.sh prepare
+```
+
+成功時會在輸入檔旁產生 `M8-V2-SD.img`，大小為 **2,887,778,304 bytes**。工具轉換 ESP 至 FAT32，複製 MainOS 後讀回比對。這一步只建立本機檔案。
+
+若確實要製作新卡，先執行 `diskutil list external physical`，以拔插前後的清單、容量和讀卡機名稱核對目標。使用可寫入整碟原始映像且支援讀回驗證的工具，選取上述映像和專用的空白 microSD，確認後才進行寫入。**這會覆蓋整張卡的分割表和資料。** 不要沿用別人的磁碟編號，不要選到內建硬碟。完成驗證後安全退出。若 macOS 提示初始化無法辨識的分割區，選擇忽略。
+
+實體卡保留 MBR。第一分割區是 FAT32，起始 LBA 184320。第二分割區是 NTFS，起始 LBA 262144。請勿調整大小或轉換分割表，UEFI 會在記憶體中提供 BCD 所需的 GPT 視圖。
