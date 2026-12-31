@@ -1,0 +1,79 @@
+[繁體中文](../DEMO.md) · **English**　/　[Project home](README.md) · [Setup and boot](INSTALL.md) · [Changelog](CHANGELOG.md)
+
+# Boot demo and troubleshooting
+
+![Illustration of the M8 display at the UEFI handoff](../assets/m8.svg)
+
+The illustration combines readings observed on the M8. The guide below distinguishes expected V2.6 output from earlier tests on the phone.
+
+## Follow a boot in three stages
+
+```mermaid
+flowchart TD
+    A["HTC FASTBOOT USB · Original menu"] --> B["Load firmware over USB and check the card and BCD"]
+    B --> C["efi · BOOTMGFW.EFI under Windows"]
+    B --> D["lumia · BOOTARM.EFI under EFI"]
+    C --> E["UEFI LoadImage and StartImage"]
+    D --> E
+    E --> F["Read MainOS sectors"]
+    F --> G["ExitBootServices"]
+    G -.-> H["Windows kernel and display · Unverified"]
+```
+
+### 1. Watch the Mac terminal
+
+This excerpt shows what the V2.6 code should print in `efi` mode, with repeated lines omitted. The first `m8-sd` check looks in the standard directory, so `BOOTMGFW bytes` may be zero. After the script sends the FD, check that the second pass selects the file under `Windows`.
+
+```text
+RM1045 layout OK
+Windows Boot EFI selected
+BOOTMGFW CRC32: 0x4b1bc8d7
+EFI files differ
+Starting Windows/Boot/EFI/BOOTMGFW.EFI
+FD CRC32: PASS; RAM copy complete
+Leaving LK2nd. USB will disconnect.
+```
+
+At this point the loader has selected a file and is ready to transfer control. Watch the phone for the next result.
+
+### 2. Read the white text on the phone
+
+| Field | What it tells you |
+|---|---|
+| `V2.6 WIN EFI` | UEFI loaded the new image, checked its device path, and is ready to start it. |
+| `V2.6 BOOTARM` | The loader selected the original path. BLT-only mode uses the same label. |
+| `SD ERROR` | Zero means the loader has recorded no card read errors so far. For a nonzero value, photograph the error code and `LAST ABS LBA`. |
+| `BCD FILE READS` and `BCD SECTORS` | The boot application can read sectors directly. The file counter can stay at zero even after reads from the BCD sectors. |
+| `MAINOS SECTORS` | This counts sectors read from the second partition, including repeated reads. A nonzero value confirms access to MainOS. Kernel execution still needs separate evidence. |
+| `EBS RETURN OK` | UEFI exited boot services successfully. Its card and screen diagnostics may stop updating here. |
+
+### 3. Check the two rows of small color markers
+
+Look above the diagnostics for short blocks of color. The full-width background bars serve a different purpose. If two boots show the same counters, compare these markers.
+
+| Row | Left | Center | Right |
+|---|---|---|---|
+| Top · Virtual address transition | Blue at entry to `SetVirtualAddressMap` | Yellow after initial checks | Green near the end of the transition |
+| Bottom · Exit event and runtime services | White on the exit event | Yellow on a time query | Magenta on a variable service call |
+
+The firmware attempts to draw the runtime service markers only after the exit event and before the virtual address change notification. It skips them if it cannot confirm the framebuffer mapping. Missing markers alone cannot tell you whether the CPU stopped.
+
+## Read a result from an earlier hardware test
+
+One M8 showed `MAINOS SECTORS 0000A1C0`, `SD ERROR 00000000`, and `EBS RETURN OK 00000000`. The counters are hexadecimal. At 512 bytes per sector, `0xA1C0` means 41,408 sectors, or about 20.2 MiB. This run got past the earlier card read and exit failures. What happened after the handoff remains unknown.
+
+## Troubleshooting
+
+| Message or symptom | What to check first |
+|---|---|
+| `Connect only one M8` or `Expected HTC m8_ul` | Connect a single phone in the original HTC FASTBOOT USB mode. Check `product` and `modelid`. Keep the model checks enabled. |
+| `M8 RAM loader timeout` | Check the data cable and whether the USB device reappeared. Return to the original FASTBOOT USB screen before retrying. |
+| `hd2 absent` followed by `SDCC2 card init OK` | The fallback card initialization worked. Continue watching the boot. If initialization fails, power off the phone and reseat the card before retrying. |
+| `FD format or CRC mismatch` | Extract one complete package into a fresh directory. Restart the phone and run the full script again. Changing directories leaves the previously staged FD in RAM. |
+| `RM1045 SD layout or BCD mismatch` | Compare partition start LBAs, partition sizes, and the BCD version against the expected layout. Leave the original card unchanged. |
+| `Windows Boot EFI directory missing`, wrong file size, or CRC mismatch | The new path cannot use that file. Verify the source, then try the original path with `lumia` for comparison. |
+| `0xc0000225` | Windows Boot Manager reported a BCD problem in an earlier test. Check the complete store and the disk and partition identifiers. A `regf` header alone cannot establish that the store is valid. |
+| Red band with `DATA ABORT` | Record `FAULT PC`, `DFSR`, `DFAR`, and the last service. V2.1 hit this during exit. V2.2 corrected the affected path. |
+| Screen stays at `EBS RETURN OK` | Photograph the whole screen, including both marker rows. On the next run, change only the EFI path and compare the last screen. Keep the existing card image. |
+
+When reporting a result, include the version, command, final terminal output, and a full-screen photo. Redact serial numbers, IMEIs, and personal file paths before posting publicly.

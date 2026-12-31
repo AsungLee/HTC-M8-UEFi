@@ -1,0 +1,76 @@
+[繁體中文](../INSTALL.md) · **English**　/　[Project home](README.md) · [Boot demo](DEMO.md) · [Changelog](CHANGELOG.md)
+
+# Boot the HTC One M8 from a Mac
+
+This procedure runs experimental firmware in RAM. If you already have a working RM-1045 V2 test card, start with step 1. If you need a new card, follow [Prepare a test card](#prepare-a-test-card) first.
+
+> [!WARNING]
+> Back up the phone and microSD card. Use a test phone that supports temporary boot and that you can recover through the original HTC **FASTBOOT USB** menu. Do not flash a ROM, firmware device image (FD), or boot image to the phone. Use trusted media because this boot path does not verify external EFI signatures.
+
+## 1. Check the phone and the test package
+
+1. On the Mac, have Bash, `shasum`, and `fastboot` from Android SDK Platform-Tools ready. Creating a card image also requires Python 3.
+2. Open the [M8 build workflow](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml). Choose the successful **HTC M8 UEFI V2.6.0-dev** [run 52961669989](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/52961669989) for commit `79af35c2`. Download the ZIP under **Artifacts** and extract it into Downloads. If the artifact expires, a maintainer can use **Run workflow** on a branch at that revision. Keep all files from the same build together.
+3. With the phone powered off, insert the card. Select **FASTBOOT** from the HTC boot menu and connect the phone to the Mac by USB. Check that the phone displays **FASTBOOT USB**.
+4. Run `fastboot devices` first. If it lists multiple devices, disconnect the others before checking the product and model.
+
+```bash
+fastboot devices
+fastboot getvar product
+fastboot getvar modelid
+```
+
+Only the Android M8 with `product` set to `m8_ul` and `modelid` set to `0P6B11000` passes the checks in this version. If the product is `LK2ND_MSM8974`, the phone is already in the second-stage loader. Return to the original HTC **FASTBOOT USB** screen.
+
+## 2. Test the Windows EFI path
+
+```bash
+cd ~/Downloads/HTC-M8-UEFI-V2.6.0-dev &&
+shasum -a 256 -c SHA256SUMS.txt &&
+bash m8.sh efi
+```
+
+The launcher verifies both firmware files and both scripts, checks the phone model, and starts the loader in RAM. The USB device disconnects and reconnects once. After the script recognizes the second stage, it checks memory, the display, the card, and the BCD store. It then sends the matching FD and passes the Mac’s current UTC time to initialize the clock.
+
+The new mode loads `\Windows\Boot\EFI\BOOTMGFW.EFI` from the ESP. UEFI uses `LoadImage` and `StartImage` with the actual device and file paths. If the file is missing or fails validation, startup stops. The loader never switches to the other EFI application automatically.
+
+When the terminal says USB will disconnect, use the [on-screen guide](DEMO.md) to follow the handoff. Leave the cable in place and do not run `fastboot stage` again.
+
+## 3. Compare modes on the same card
+
+Run one mode per boot. Return to the original **FASTBOOT USB** screen between attempts. Use the same card, test package, and power source.
+
+| What to compare | Run in the extracted directory |
+|---|---|
+| Original BOOTARM path | `bash m8.sh lumia` |
+| BOOTARM with BLT-only graphics | `bash m8.sh lumia-blt` |
+
+The legacy `ms` mode looks for `\EFI\Microsoft\Boot\bootmgfw.efi`. The RM-1045 ESP used here has no file at that location. Leave the directory structure intact. There is no need to rename or copy an EFI file.
+
+## Prepare a test card
+
+Only follow this section when creating a new card. The project uses specific images from a Lumia RM-1045 on the same SoC platform. You supply the operating system. The preparation tool takes two extracted partition images and cannot open FFU or HTC NBH files directly.
+
+Place both images in `~/Downloads/M8-Lumia-v2/` with the exact filenames below. Make sure you have at least 3 GB of additional free space and that `M8-V2-SD.img` does not already exist in that directory.
+
+| File | Bytes | Expected SHA-256 |
+|---|---:|---|
+| `EFIESP.img.partial` | 33,554,432 | `7cd8a47c425d53d5ca455096844e9ef40e4b16868f7e9caf1c5ef07b3fa31904` |
+| `MainOS.img` | 2,753,560,576 | `cf87529ecf9f9db106a5da9fc0a37ac645f00b2486e54a33bbc1455abde00de7` |
+
+```bash
+cd ~/Downloads/HTC-M8-UEFI-V2.6.0-dev &&
+shasum -a 256 -c SHA256SUMS.txt &&
+bash m8.sh prepare
+```
+
+The tool converts the ESP to FAT32, copies MainOS, and reads it back for verification. It creates **`M8-V2-SD.img` (2,887,778,304 bytes)** alongside the input files. This step only creates a local file.
+
+> [!WARNING]
+> Writing the image to a physical card **overwrites the card’s partition table and data**. Use a dedicated blank microSD card. Never select an internal drive or reuse a disk number from someone else’s instructions.
+
+1. Run `diskutil list external physical` before and after inserting the card. Check which device appeared, its capacity, and the card reader name.
+2. Use an imaging tool that can write a raw image to a whole disk and verify it by reading it back. Select `M8-V2-SD.img` and double-check the target card before writing.
+3. After verification, eject the card safely. If macOS asks to initialize an unrecognized partition, choose **Ignore**.
+
+Keep the physical MBR layout unchanged. The first partition uses FAT32 and starts at LBA 184320. The second uses NTFS and starts at LBA 262144. Do not resize them or convert the partition table. UEFI builds the GPT view expected by the BCD in memory.

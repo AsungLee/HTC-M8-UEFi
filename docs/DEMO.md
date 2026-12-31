@@ -1,4 +1,4 @@
-[專案首頁](../README.md)　/　[安裝與啟動](INSTALL.md)　/　[版本紀錄](../CHANGELOG.md)
+**繁體中文** · [English](en/DEMO.md)　/　[專案首頁](../README.md)　/　[安裝與啟動](INSTALL.md)　/　[版本紀錄](../CHANGELOG.md)
 
 # M8 開機演示與故障對照
 

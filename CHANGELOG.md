@@ -1,3 +1,5 @@
+**繁體中文** · [English](docs/en/CHANGELOG.md)
+
 # HTC One M8 UEFI 版本紀錄
 
 由新到舊排列。版本連結指向當時的 Git 提交。表中的實機結果來自專案測試紀錄，GitHub Actions 的建置和模擬測試不代表實機通過。V1 與 V2 均為開發版。

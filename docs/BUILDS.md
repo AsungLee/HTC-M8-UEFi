@@ -1,4 +1,4 @@
-[專案首頁](../README.md)　/　[版本紀錄](../CHANGELOG.md)
+**繁體中文** · [English](en/BUILDS.md)　/　[專案首頁](../README.md)　/　[版本紀錄](../CHANGELOG.md)
 
 # 建置索引與還原方式
 

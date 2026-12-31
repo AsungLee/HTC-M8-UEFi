@@ -1,4 +1,4 @@
-[專案首頁](../README.md)　/　[開機演示](DEMO.md)　/　[版本紀錄](../CHANGELOG.md)
+**繁體中文** · [English](en/INSTALL.md)　/　[專案首頁](../README.md)　/　[開機演示](DEMO.md)　/　[版本紀錄](../CHANGELOG.md)
 
 # 從 Mac 暫時啟動 HTC One M8
 

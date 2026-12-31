@@ -1,3 +1,5 @@
+**繁體中文** · [English](docs/en/README.md)
+
 ![HTC One M8 UEFI，ARM32 開機交接畫面示意](docs/assets/m8.svg)
 
 # HTC One M8 UEFI
