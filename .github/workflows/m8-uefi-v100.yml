@@ -4233,7 +4233,7 @@ jobs:
         one_device() {
           local list
           list=$(fastboot devices) || return 1
-          printf '%s\n' "$list" | awk 'NF{n++;id=$1;state=$2} END{if(n!=1 || state!="fastboot" || id !~ /^[[:alnum:]_.-]+$/)exit 1;print id}'
+          printf '%s\n' "$list" | awk 'NF{n++;id=$1;state=$2} END{if(n!=1 || state!="fastboot" || id !~ /^[a-zA-Z0-9_.-]+$/)exit 1;print id}'
         }
         get_var() {
           local val
@@ -4307,10 +4307,10 @@ jobs:
                 log=(p/'log').read_text()
                 assert 'flash' not in log and 'erase' not in log
                 if case:
-                    assert r.returncode and 'stage' not in log and 'CONFIRM' not in log
+                    assert r.returncode and 'stage' not in log and 'CONFIRM' not in log, (case,r.stdout,log)
                     if case!='card': assert 'boot lk2nd.img' not in log
                 else:
-                    assert not r.returncode and 'oem m8-'+cmd+' CONFIRM' in log
+                    assert not r.returncode and 'oem m8-'+cmd+' CONFIRM' in log, (mode,r.returncode,r.stdout,log)
                 print(mode,case or 'normal','OK')
         TEST
     - name: Upload V2.6.0-dev native prototype
