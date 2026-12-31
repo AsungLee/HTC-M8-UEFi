@@ -3791,6 +3791,9 @@ jobs:
         cp -r M8Pkg output/ 2>/dev/null || cp -r edk2/M8Pkg output/
         cp edk2/MdeModulePkg/Core/RuntimeDxe/Runtime.c output/
         cp lk2nd/LICENSE output/LICENSE
+        cp lk2nd/COPYING output/COPYING
+        git -C lk2nd rev-parse HEAD > output/loader-base.txt
+        tar --exclude='lk2nd/.git' --exclude='lk2nd/build-*' -czf output/m8-loader-source.tar.gz lk2nd
         cp edk2/License.txt output/EDK2-License.txt
         cp m8_handoff.c edk2/MdeModulePkg/Core/Dxe/DxeMain/DxeMain.c output/
         cp fd_crc.txt output/
@@ -4208,7 +4211,10 @@ jobs:
         Project, setup and version history
         https://github.com/AsungLee/HTC-M8-UEFi
         Upstream code includes lk2nd 0.16.0, Little Kernel and TianoCore EDK II.
-        See LICENSE and the accompanying source notices.
+        See LICENSE, COPYING and EDK2-License.txt. m8-loader-source.tar.gz contains
+        the modified loader source. The upstream revision is in loader-base.txt.
+        Rebuild the loader from the extracted tree with its ARM toolchain installed:
+          cd lk2nd && make -j4 TOOLCHAIN_PREFIX=arm-none-eabi- lk2nd-msm8974
         M8EOF
         cat > output/m8.sh <<'RUN160'
         #!/bin/bash
@@ -4261,6 +4267,52 @@ jobs:
         fb oem "$mode" CONFIRM "$(date -u +%s)"
         RUN160
         (cd output && sha256sum lk2nd.img M8_UEFI.fd m8.sh prepare200.py > SHA256SUMS.txt)
+    - name: Check the packaged pair and test the launcher without a device
+      shell: bash
+      run: |
+        set -eu
+        cd output
+        bash -n m8.sh
+        sha256sum --check SHA256SUMS.txt
+        tar -tzf m8-loader-source.tar.gz > "$RUNNER_TEMP/m8-source-list.txt"
+        grep -qx 'lk2nd/app/aboot/aboot.c' "$RUNNER_TEMP/m8-source-list.txt"
+        if grep -q '^lk2nd/\.git/' "$RUNNER_TEMP/m8-source-list.txt"; then exit 1; fi
+        python3 - <<'TEST'
+        from pathlib import Path
+        import os, subprocess, tempfile, zlib
+        fd=Path('M8_UEFI.fd').read_bytes()
+        assert len(fd)==2097152 and zlib.crc32(fd)==int(Path('fd_crc.txt').read_text(),16)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)
+            for name,script in [('sleep','exit 0'),('shasum','exit 0'),('fastboot','''echo "$*" >>"$TEST_ROOT/log"
+        case "$*" in
+          devices) if [ -e "$TEST_ROOT/booted" ]; then echo NEW fastboot; else echo M8 fastboot; fi
+            if [ "$SCENARIO" = many ]; then echo EXTRA fastboot; fi ;;
+          "-s M8 getvar product") echo "product: m8_ul" >&2 ;;
+          "-s M8 getvar modelid") if [ "$SCENARIO" = wrong ]; then echo "modelid: OTHER"; else echo "(bootloader) modelid: 0P6B11000"; fi ;;
+          "-s M8 boot lk2nd.img") touch "$TEST_ROOT/booted" ;;
+          "-s NEW getvar product") echo "product: LK2ND_MSM8974" ;;
+          "-s NEW oem m8-info") echo "V2.6.0-dev RAM arena: PASS Framebuffer: PASS Auto refresh: PASS" ;;
+          "-s NEW oem m8-sd") if [ "$SCENARIO" != card ]; then echo "RM1045 layout OK"; fi ;;
+          "-s NEW oem display-auto-refresh"|"-s NEW stage M8_UEFI.fd"|"-s NEW oem m8-"*) exit 0 ;;
+          *) exit 44 ;;
+        esac''')]:
+                (p/name).write_text('#!/bin/bash\n'+script)
+                (p/name).chmod(0o755)
+            for mode,cmd,case in [('efi','efi',''),('lumia','start',''),('lumia-blt','blt',''),('efi','','many'),('efi','','wrong'),('efi','','card')]:
+                for f in (p/'booted',p/'log'):
+                    if f.exists(): f.unlink()
+                env=dict(os.environ,PATH=tmp+':'+os.environ['PATH'],SCENARIO=case,TEST_ROOT=tmp)
+                r=subprocess.run(['bash','m8.sh',mode],env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+                log=(p/'log').read_text()
+                assert 'flash' not in log and 'erase' not in log
+                if case:
+                    assert r.returncode and 'stage' not in log and 'CONFIRM' not in log
+                    if case!='card': assert 'boot lk2nd.img' not in log
+                else:
+                    assert not r.returncode and 'oem m8-'+cmd+' CONFIRM' in log
+                print(mode,case or 'normal','OK')
+        TEST
     - name: Upload V2.6.0-dev native prototype
       uses: actions/upload-artifact@v4
       with:
