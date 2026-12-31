@@ -1,0 +1,35 @@
+name: M8 source backup
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/m8-source-backup.yml']
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Save history and verify a clean restore
+        run: |
+          set -eu
+          mkdir export
+          git branch snapshot "$GITHUB_SHA"
+          git bundle create export/HTC-M8-UEFI.bundle refs/heads/snapshot --tags
+          git bundle verify export/HTC-M8-UEFI.bundle
+          git clone -q -b snapshot export/HTC-M8-UEFI.bundle "$RUNNER_TEMP/restore"
+          test "$(git -C "$RUNNER_TEMP/restore" rev-parse HEAD)" = "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/restore" fsck --full
+          git log --first-parent --format='%H %cs %s' --max-count=100 > export/history.txt
+          cd export
+          sha256sum HTC-M8-UEFI.bundle history.txt > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: M8-history-${{ github.sha }}
+          path: export/
+          if-no-files-found: error
