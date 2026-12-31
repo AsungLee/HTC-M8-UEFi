@@ -1,4 +1,4 @@
-name: HTC M8 UEFI V2.5.0-dev
+name: HTC M8 UEFI V2.6.0-dev
 'on':
   workflow_dispatch: {}
   push:
@@ -204,7 +204,7 @@ jobs:
           BASE_NAME = M8Clock
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa25
           MODULE_TYPE = DXE_RUNTIME_DRIVER
-          VERSION_STRING = 2.5.0
+          VERSION_STRING = 2.6.0
           ENTRY_POINT = M8ClockEntry
         [Sources]
           Clock.c
@@ -1054,7 +1054,7 @@ jobs:
             if(!Match8(Name,L"BCD")&&(D==0||D==2||D==1)){D=6;continue;}
             if(D==0&&!Match8(Name,L"Boot")){D=5;continue;}
             for(I=1;I<8;I++)if(Parent[I]==D&&!Match8(Name,Names[I]))break;
-            if(I==8||(I==7&&!M[10])){EFI_STATUS E=Extra14((FILE8 *)F,Original,Out);if(EFI_ERROR(E)){Missing++;Field15(19,"PATH MISSES",Missing,TRUE);Line("PATH ERROR",E);}return E;}
+            if(I==8||(I==7&&(!M[10]||M[14]==2))){EFI_STATUS E=Extra14((FILE8 *)F,Original,Out);if(EFI_ERROR(E)){Missing++;Field15(19,"PATH MISSES",Missing,TRUE);Line("PATH ERROR",E);}return E;}
             D=I;
           }
           Opens++;Field15(12,"FILE OPENS",Opens,Opens==1);Line("OPEN NODE",D);
@@ -1080,7 +1080,7 @@ jobs:
           if(!N||(!B&&*N))return EFI_INVALID_PARAMETER;
           if(I==8)return ReadExtra14(A,N,B);
           if(!L){
-            for(I=A->Pos+1;I<(M[10]?8U:7U);I++)if(Parent[I]==A->Id){
+            for(I=A->Pos+1;I<(M[10]&&M[14]!=2?8U:7U);I++)if(Parent[I]==A->Id){
               EFI_STATUS S=Describe(I,N,B,A);
               if(!EFI_ERROR(S))A->Pos=I;
               return S;
@@ -1214,8 +1214,8 @@ jobs:
           UINTN I,N=4,Z=0;
           CHAR16 *Exit=NULL;
           UINT32 Sig=0;
-          Line("HTC M8 V2.5.0",M[0]);
-          if(M[0]!=0x4d385450||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
+          Line("HTC M8 V2.6.0",M[0]);
+          if(M[0]!=0x4d385460||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
           if(!M[6]||M[6]>=M[7]||M[9]>M[7]-M[6]||M[5]>M[9]||M[10]>0x1ff000)return EFI_VOLUME_CORRUPTED;
           for(I=0;I<(M[10]?3U:2U);I++){
             UINT32 Sum=~0U;UINTN J,K;
@@ -1271,10 +1271,15 @@ jobs:
             R->Close(R);
             Draw151(7,"ESP FILES",Mask);if(Errors)Draw151(7,"PROBE ERRORS",Errors);
           }
-          Path=FileDevicePath(H,M[14]?L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi":L"\\EFI\\BOOT\\BOOTARM.EFI");
+          if(M[14]>2 || (M[14]==2 && (!Use210 || M[10]!=770648U || M[11]!=0x4b1bc8d7U)))return EFI_VOLUME_CORRUPTED;
+          Path=FileDevicePath(H,M[14]==2?L"\\Windows\\Boot\\EFI\\BOOTMGFW.EFI":M[14]?L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi":L"\\EFI\\BOOT\\BOOTARM.EFI");
           if(!Path)return EFI_OUT_OF_RESOURCES;
           Band(5,0xf81f);
-          S=gBS->LoadImage(FALSE,ParentImage,Path,NULL,0,&C);
+          if(M[14]==2){
+            S=gBS->LoadImage(FALSE,ParentImage,Path,(VOID *)0x14f00000,M[10],&C);
+          }else{
+            S=gBS->LoadImage(FALSE,ParentImage,Path,NULL,0,&C);
+          }
           Line("LOAD IMAGE",S);if(EFI_ERROR(S))return S;
           S=gBS->HandleProtocol(C,&gEfiLoadedImageProtocolGuid,(VOID **)&L);
           if(EFI_ERROR(S))return S;
@@ -1283,7 +1288,7 @@ jobs:
           Band(6,0x07ff);Opens=Miss=BcdReads=0;Base13=(UINTN)L->ImageBase;Size13=(UINTN)L->ImageSize;LastPath[0]=0;Missing=Miss=0;Row=760;Hook8();
           for(I=740*1080;I<1920*1080;I++)mFb[I]=0;
           Reads14=0;Keys14=0;Active15=TRUE;
-          Field15(0,M[14]?"V2.5 BOOTMGFW":"V2.5 BOOTARM",Base13,TRUE);
+          Field15(0,M[14]==2?"V2.6 WIN EFI":M[14]?"V2.6 BOOTMGFW":"V2.6 BOOTARM",Base13,TRUE);
           Field15(4,"SD LIVE",Live14,TRUE);Field15(5,"SD LIVE READS",0,TRUE);
           Field15(6,"BLOCK SECTORS",0,TRUE);Field15(7,"LAST ABS LBA",0,TRUE);
           Field15(8,"SD ERROR",Error14,TRUE);Field15(9,"BCD FILE READS",0,TRUE);
@@ -1363,7 +1368,7 @@ jobs:
           BASE_NAME = M8Gop
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa03
           MODULE_TYPE = DXE_DRIVER
-          VERSION_STRING = 2.5.0
+          VERSION_STRING = 2.6.0
           ENTRY_POINT = M8GopEntry
         [Sources]
           Gop.c
@@ -1570,7 +1575,7 @@ jobs:
         [Defines]
           PLATFORM_NAME = HTC_M8_UEFI
           PLATFORM_GUID = 35201062-7e8f-459e-9dca-32c62c08fa04
-          PLATFORM_VERSION = 2.5.0
+          PLATFORM_VERSION = 2.6.0
           DSC_SPECIFICATION = 0x00010005
           OUTPUT_DIRECTORY = Build/M8
           SUPPORTED_ARCHITECTURES = ARM
@@ -3346,7 +3351,7 @@ jobs:
       shell: bash
       run: |
         cat > m8_handoff.c <<'M8_SOURCE_EOF'
-        /* HTC M8 V2.5.0-dev: only a RAM handoff; nothing is written to storage. */
+        /* HTC M8 V2.6.0-dev: only a RAM handoff; nothing is written to storage. */
         #define M8_RAM_START 0x14000000U
         #define M8_RAM_END   0x18000000U
         #define M8_FD_BYTES  0x00200000U
@@ -3488,7 +3493,7 @@ jobs:
             if(c<0xffffff8)return "FAT chain length mismatch";
             return NULL;
         }
-        static unsigned efidir;
+        static unsigned efidir,root260,alt260;
         static const char *readboot(unsigned char *dst,unsigned *len){
             unsigned c,fats,fatsz,pe;
             memset(tags,0,(CACHE_N+1)*4);part=0;span=sddev->block_count;
@@ -3503,6 +3508,7 @@ jobs:
             if(span<=fatstart || fatsz>(span-fatstart)/fats)return "Bad FAT extent";
             datafirst=fatstart+fats*fatsz;clusters=(span-datafirst)/spc;
             if(clusters<65525 || clusters>0xffffff0 || (clusters+129)/128>fatsz)return "Bad cluster count";
+            root260=c;
             c=lookup8(c,"EFI        ",1,len);
             efidir=c;
             c=lookup8(c,"BOOT       ",1,len);
@@ -3572,6 +3578,29 @@ jobs:
         }
         extern unsigned m8_sd_base;
         extern int m8_probe_slot2(void);
+        /* Read just the selected copy in the RM1045 ESP. No writes or fallback. */
+        static const char *read_manager260(unsigned *meta){
+            unsigned c=root260,n=0,i,pe;
+            unsigned char *dst=(unsigned char *)0x14f00000;
+            const char *dirs[]={"WINDOWS    ","BOOT       ","EFI        "};
+            const char *err;
+            for(i=0;i<3;i++){
+                c=lookup8(c,dirs[i],1,&n);
+                if(!validcl(c))return "Windows Boot EFI directory missing";
+            }
+            c=lookup8(c,"BOOTMGFWEFI",0,&n);
+            if(!validcl(c)||n!=770648U)return "RM1045 Windows Boot Manager missing or size";
+            err=copyfile(c,dst,n);
+            if(err)return err;
+            pe=rd32(dst+60);
+            if(rd16(dst)!=0x5a4d || pe>n-96 || rd32(dst+pe)!=0x4550 ||
+               rd16(dst+pe+4)!=0x1c2 || rd16(dst+pe+24)!=0x10b ||
+               rd16(dst+pe+92)!=10)return "Expected ARM Thumb EFI application";
+            meta[10]=n;meta[11]=m8_crc32(dst,n);
+            if(meta[11]!=0x4b1bc8d7U)return "RM1045 Windows Boot Manager CRC mismatch";
+            fastboot_info("Windows Boot EFI selected");
+            return NULL;
+        }
         static int m8sd(void){
             char name[32];unsigned len=0;const char *err;
             unsigned *meta=(unsigned *)0x14200000;
@@ -3600,15 +3629,18 @@ jobs:
             part=0;span=sddev->block_count;
             if(!sector(0)){bio_close(sddev);fastboot_fail("SDCC2 sector 0 read failed");return 0;}
             fastboot_info("SD sector 0 read OK");
-            err=readboot(dst,&len);if(!err)err=readbcd(meta);bio_close(sddev);
+            err=readboot(dst,&len);if(!err)err=readbcd(meta);
+            if(!err && alt260)err=read_manager260(meta);
+            bio_close(sddev);
             if(err){fastboot_fail(err);return 0;}
             meta[12]=m8_sd_base;m8_print_register("SDHC handoff",meta[12]);
-            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385450;
+            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385460;
             arch_clean_invalidate_cache_range(0x14200000,0xf00000);
             m8_print_register("BOOTMGFW CRC32",meta[11]);
             if(meta[10])fastboot_info(meta[10]==len&&!memcmp(dst,(void *)0x14f00000,len)?"EFI files identical":"EFI files differ");
             m8_print_register("BOOTARM bytes",len);
             m8_print_register("BOOTARM CRC32",meta[2]);
+            if(alt260 && meta[2]!=0xe4ad9f76U){fastboot_fail("Expected RM1045 ESP");return 0;}
             if(meta[2]==0xe4ad9f76U){
                 unsigned char *mbr=(unsigned char *)0x14200200;
                 if(meta[4]!=0x0b16892fU || meta[8]!=0x2476e74bU || meta[6]!=184320 ||
@@ -3626,7 +3658,7 @@ jobs:
         static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
         {
             struct fbcon_config *fb = fbcon_display();
-            fastboot_info("HTC M8 UEFI V2.5.0-dev / RAM-only");
+            fastboot_info("HTC M8 UEFI V2.6.0-dev / RAM-only");
             fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
             fastboot_info("DXE RAM: 0x14000000..0x33ffffff");
             fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
@@ -3674,7 +3706,7 @@ jobs:
                 start > 0xffffffffU - sz ||
                 (start < M8_RAM_END && start + sz > M8_RAM_START) ||
                 !m8_identity_range(start, start + sz)) {
-                fastboot_fail("Stage the exact V2.5.0-dev FD first"); return;
+                fastboot_fail("Stage the exact V2.6.0-dev FD first"); return;
             }
             if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
                 memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
@@ -3683,9 +3715,9 @@ jobs:
             }
             if(!m8sd())return;
             if(select_ms&&!((unsigned *)0x14200000)[10]){fastboot_fail("bootmgfw.efi missing");return;}
-            ((unsigned *)0x14200000)[14]=select_ms;
+            ((unsigned *)0x14200000)[14]=alt260?2U:select_ms;
             ((unsigned *)0x14200000)[15]=blt240;
-            fastboot_info(select_ms?"Starting bootmgfw.efi":"Starting BOOTARM.EFI");
+            fastboot_info(alt260?"Starting Windows/Boot/EFI/BOOTMGFW.EFI":select_ms?"Starting bootmgfw.efi":"Starting BOOTARM.EFI");
             ((unsigned *)0x14200000)[13]=utc;
             arch_clean_invalidate_cache_range(0x14200000,64);
             m8_print_register("Host UTC epoch",utc);
@@ -3716,6 +3748,11 @@ jobs:
             select_ms=0;
         }
 
+        static void cmd_m8efi(const char *arg,void *data,unsigned sz){
+            alt260=1;
+            cmd_oem_m8_start(arg,data,sz);
+            alt260=0;
+        }
         static void cmd_m8blt(const char *arg,void *data,unsigned sz){
             blt240=1;
             cmd_oem_m8_start(arg,data,sz);
@@ -3733,12 +3770,12 @@ jobs:
         s=s.replace('#include <app.h>','#include <app.h>\n#include <smem.h>',1)
         marker='{"boot", cmd_boot},'
         assert marker in s
-        s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-blt", cmd_m8blt},{"oem m8-ms", cmd_m8_ms},{"oem m8-start", cmd_oem_m8_start},',1)
+        s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-efi",cmd_m8efi},{"oem m8-blt", cmd_m8blt},{"oem m8-ms", cmd_m8_ms},{"oem m8-start", cmd_oem_m8_start},',1)
         s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
-        s=s.replace('Version: V0.2.2','Version: V2.5.0-dev')
+        s=s.replace('Version: V0.2.2','Version: V2.6.0-dev')
         p.write_text(s)
         M8PY
-    - name: Compile LK2nd V2.5.0-dev
+    - name: Compile LK2nd V2.6.0-dev
       shell: bash
       run: |
         cd lk2nd
@@ -3753,6 +3790,8 @@ jobs:
         M8PY
         cp -r M8Pkg output/ 2>/dev/null || cp -r edk2/M8Pkg output/
         cp edk2/MdeModulePkg/Core/RuntimeDxe/Runtime.c output/
+        cp lk2nd/LICENSE output/LICENSE
+        cp edk2/License.txt output/EDK2-License.txt
         cp m8_handoff.c edk2/MdeModulePkg/Core/Dxe/DxeMain/DxeMain.c output/
         cp fd_crc.txt output/
         cat > output/mainos.py <<'SRC170'
@@ -4145,43 +4184,31 @@ jobs:
             build(Path.home()/'Downloads'/'M8-Lumia-v2')
         SRC170
         cat > output/README.txt <<'M8EOF'
-        HTC M8 UEFI V2.5.0-dev -- native ARM32 EDK2 RAM prototype
-        RM1045 only: bash m8.sh prepare creates a new M8-V2-SD.img under ~/Downloads/M8-Lumia-v2.
-        It requires matching MainOS.img and EFIESP.img.partial. No physical disk writes.
-        After separate deployment on trusted spare media use bash m8.sh lumia.
-        MAINOS SECTORS counts reads after handoff, sampled every 64 after 8. P2 NTFS IO 0 means registered.
-        Original BCD retained. Read-only virtual GPT identifiers from RM1045 BCD. No physical partition changes. Hardware compatibility unverified.
-        512 MiB DXE range, boot CPU only, minimal ACPI without SD or panel devices. RuntimeDxe included.
-        Runtime clock from host UTC. Empty variable namespace, no writes. Second row: white EBS event, yellow clock, magenta variable call before virtual switch. Use lumia-blt for old GOP. Top bars: blue virtual map entry, yellow accepted, green completing. Absence is inconclusive.
-        Experimental; successful build does not mean successful hardware execution.
-        Do not flash M8_UEFI.fd, QEMU_EFI.fd, or any stock NBH.
-        Start LK2nd using your already verified non-permanent boot method.
-        fastboot oem m8-info
-        fastboot oem display-auto-refresh
-        fastboot oem m8-info
-        Only proceed if RAM, framebuffer and auto refresh all PASS.
-        Use only trusted media; no EFI signature verification.
-        fastboot oem m8-sd
-        fastboot stage M8_UEFI.fd
-        fastboot oem m8-start CONFIRM "$(date -u +%s)"
-        Alternate direct path: replace m8-start with m8-ms for Microsoft Boot Manager.
-        bash m8.sh ms selects bootmgfw.efi, bash m8.sh arm selects BOOTARM.EFI.
-        ESP FILES bits 1/2/4/8 indicate successful opens on partition 1 of System32/winload.efi, System32/Boot/winload.efi, System32/ntoskrnl.exe and System32/Boot/mobilestartup.efi under Windows. PROBE ERRORS excludes not found. Rows above masks retain last non-GetTime call and last EFI error (possibly optional). Monotonic count is session only.
-        USB disconnect is expected. Recovery: hold hardware power to restart.
-        Screen bands from top: white=LK jump, blue=SEC C entry,
-        cyan=EDK2 MMU setup returned, yellow=GOP DXE driver entry,
-        green=real GOP installation/query/fill/readback passed. Red=failure.
-        Magenta=LoadImage attempted, second cyan=StartImage call site. Red/green return band and 32 status bits. Read-only snapshot of BOOTARM, BCD and optional bootmgfw.efi. Read-only SDCC2 CMD17 after MBR self-test. Cache fallback on errors. No native writes. BCD aliases are diagnostic. Block IO misses return errors. No ACPI or bundled MainOS. P2 NTFS IO: 8000000E absent, 0 registered read-only Block/Disk I/O, no NTFS file driver. Run python3 mainos.py on Mac with the original local Verizon RUU before planning any storage changes. Never flash the resulting candidate. This version checks MFT magic and backup NTFS signature before registering P2. MainOS-files.csv shows unnamed data coverage for this specific 13 MiB MFT layout, not file integrity. A missing P2 is expected on the original FAT-only SD. Use python3 mainos.py <path-to-image.img> for a matching standalone raw NTFS partition. No NTFS write support. The primary and backup NTFS boot sectors must match.
-        Offline multi-carrier check: python3 audit190.py TMobile.nbh ATT.nbh Verizon.nbh
-        Use joined RUU files, not UEFI packages. M8-audit.json records index, status, compressed start, stop, bytes produced and SHA256 for completed blocks. Equal payloads are decoded once. This does not verify signatures or reconstruct missing bytes. mainos.py is Verizon only.
-        V2.5 BOOTMGFW or BOOTARM shows the loaded image base, not a return code. START RETURN is the actual status.
-        Early bands may be overwritten by the minimal 80x25 output console. Fixed panel samples frequent callbacks at up to 10 Hz. GET TIME OK counts GetTime calls. Time is estimated from host UTC at handoff with a few seconds of startup lag. Omitting the epoch leaves the original GetTime in place. No RTC writes or persistent runtime clock. BCD SECTORS counts successful block reads overlapping staged BCD data, not parsing.
-        01 LocateProtocol, 02 HandleProtocol, 03 OpenProtocol, 04 WaitForEvent, 05 SetTimer, 06 Stall (TimerLib), 07 CheckEvent,
-        08 SetWatchdogTimer, 09 LoadImage, 0A GetMemoryMap, 0B ExitBootServices. No periodic interrupt driver. Volume keys on release: up/down arrows, both short Enter, both >=1s Esc. Extra FAT paths support direct reads only, no extra directory enumeration.
-        Fault display uses the SEC vectors while VBAR remains installed. Capture the full screen before restart.
-        Rows below console show last outer tracked call and serial, first argument/identifier, caller return address, in-call or return status, and last SD operation. Not a CPU heartbeat.
-        No throttle on these rows. Counters below them are sampled. Runtime hooks cover GetTime, GetVariable and GetNextVariableName during boot only.
-        Do not mistake staged image checksum for signature verification.
+        HTC One M8 UEFI • V2.6.0-dev
+        Experimental / ARM32 / m8_ul 0P6B11000
+        Hardware validation pending. Full Windows boot has not been demonstrated.
+
+        Use a trusted, prepared RM-1045 microSD and one phone in HTC FASTBOOT USB.
+        Check the files with shasum -a 256 -c SHA256SUMS.txt. Choose ONE command per boot.
+          bash m8.sh efi         Windows/Boot/EFI/BOOTMGFW.EFI from the ESP
+          bash m8.sh lumia       EFI/BOOT/BOOTARM.EFI with RGB565
+          bash m8.sh lumia-blt   EFI/BOOT/BOOTARM.EFI with BLT only
+          bash m8.sh prepare     offline local disk image, no physical disk write
+        For an already prepared card, skip prepare. Do not flash either firmware file.
+        The legacy ms mode expects EFI/Microsoft/Boot/bootmgfw.efi, absent on this donor.
+        The efi mode validates both the known ESP layout and alternative EFI image.
+        CRC checks catch mismatches. No EFI signature verification. Use only trusted files.
+        The virtual GPT is provided through read-only UEFI protocols until ExitBootServices.
+        The OS needs its own hardware support after this point. Never assume Windows is running
+        from EBS RETURN OK. Take a full screen photo, including both top bands.
+        Blue/yellow/green on the first row indicate SetVirtualAddressMap stages.
+        White/yellow/magenta on the second row indicate exit, clock, variable calls.
+        Missing markers are inconclusive. No persistent UEFI variables or RTC writes.
+
+        Project, setup and version history
+        https://github.com/AsungLee/HTC-M8-UEFi
+        Upstream code includes lk2nd 0.16.0, Little Kernel and TianoCore EDK II.
+        See LICENSE and the accompanying source notices.
         M8EOF
         cat > output/m8.sh <<'RUN160'
         #!/bin/bash
@@ -4189,34 +4216,54 @@ jobs:
         cd "$(dirname "$0")"
         case "${1:-}" in
          prepare) exec python3 prepare200.py ;;
+         efi) mode=m8-efi ;;
          lumia-blt) mode=m8-blt ;;
          lumia) mode=m8-start ;;
          ms) mode=m8-ms ;;
          arm) mode=m8-start ;;
-         *) echo "Trusted SD only. Use bash m8.sh ms or bash m8.sh arm"; exit 2 ;;
+         *) echo "Trusted SD only. Use bash m8.sh efi, lumia, lumia-blt, arm, ms or prepare"; exit 2 ;;
         esac
         shasum -a 256 -c SHA256SUMS.txt
-        [ "$(fastboot devices | awk 'NF{print $1}')" = HT43FWM04786 ] || { echo "Expected HT43FWM04786 in HTC FASTBOOT USB"; exit 1; }
-        fastboot boot lk2nd.img
-        sleep 5
-        fastboot oem display-auto-refresh
-        info=$(fastboot oem m8-info 2>&1) || { echo "$info"; exit 1; }
+        one_device() {
+          local list
+          list=$(fastboot devices) || return 1
+          printf '%s\n' "$list" | awk 'NF{n++;id=$1;state=$2} END{if(n!=1 || state!="fastboot" || id !~ /^[[:alnum:]_.-]+$/)exit 1;print id}'
+        }
+        get_var() {
+          local val
+          val=$(fastboot -s "$1" getvar "$2" 2>&1) || return 1
+          printf '%s\n' "$val" | tr -d '\r' | awk -v k="$2:" '{if($1==k)print $2;else if($1=="(bootloader)"&&$2==k)print $3}'
+        }
+        device=$(one_device) || { echo "Connect only one M8 in HTC FASTBOOT USB"; exit 1; }
+        [ "$(get_var "$device" product)" = m8_ul ] && [ "$(get_var "$device" modelid)" = 0P6B11000 ] || {
+          echo "Expected HTC m8_ul / 0P6B11000. Check product and modelid."; exit 1;
+        }
+        fastboot -s "$device" boot lk2nd.img
+        ready=0
+        for attempt in {1..30}; do
+          sleep 1
+          if lk=$(one_device) && [ "$(get_var "$lk" product)" = LK2ND_MSM8974 ]; then ready=1;break;fi
+        done
+        [ "$ready" = 1 ] || { echo "M8 RAM loader timeout"; exit 1; }
+        fb() { fastboot -s "$lk" "$@"; }
+        fb oem display-auto-refresh
+        info=$(fb oem m8-info 2>&1) || { echo "$info"; exit 1; }
         echo "$info"
-        for flag in "V2.5.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
+        for flag in "V2.6.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
           echo "$info" | grep -Fq "$flag" || exit 1
         done
-        sd=$(fastboot oem m8-sd 2>&1) || { echo "$sd"; exit 1; }
+        sd=$(fb oem m8-sd 2>&1) || { echo "$sd"; exit 1; }
         echo "$sd"
-        if [ "$1" = lumia ] || [ "$1" = lumia-blt ]; then
+        if [ "$1" = efi ] || [ "$1" = lumia ] || [ "$1" = lumia-blt ]; then
           echo "$sd" | grep -Fq "RM1045 layout OK" || exit 1
         fi
-        fastboot stage M8_UEFI.fd
-        fastboot oem "$mode" CONFIRM "$(date -u +%s)"
+        fb stage M8_UEFI.fd
+        fb oem "$mode" CONFIRM "$(date -u +%s)"
         RUN160
-        (cd output && sha256sum lk2nd.img M8_UEFI.fd > SHA256SUMS.txt)
-    - name: Upload V2.5.0-dev native prototype
+        (cd output && sha256sum lk2nd.img M8_UEFI.fd m8.sh prepare200.py > SHA256SUMS.txt)
+    - name: Upload V2.6.0-dev native prototype
       uses: actions/upload-artifact@v4
       with:
-        name: HTC-M8-UEFI-V2.5.0-dev
+        name: HTC-M8-UEFI-V2.6.0-dev
         path: output/
         if-no-files-found: error
