@@ -8,7 +8,8 @@
 
 | 版本 | 功能 | 問題、處理與驗證 | 介面與觀察點 |
 |---|---|---|---|
-| [V2.7.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/07940751ef668e160925596b73f080e11bf3ed70) | 將四個服務入口移到 Runtime 記憶體，移除三個暫時的 DXE 函式替換，提供韌體廠商欄位及獨立交接測試。 | 兩條 Windows 路徑共用這些服務。高位單調計數與韌體膠囊服務仍不支援，重設請求會停機等候手動重啟。主機測試通過，尚待實機驗證。 | 選單不變。新增 `probe`、`RT BAD MASK` 及 `V2.7 EBS OK`。 |
+| [V2.8.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/d78bf2fbd4d0aa204ea23e601408cd2bb2899362) | 讀寫開檔先查找目標。暫時取得的唯讀控制代碼立即關閉。 | 區分找不到檔案與寫入保護。保留儲存裝置唯讀及手動重啟。待實機驗證。 | 新增 RW LOOKUP、CREATE LOOKUP、重設時機、類型與狀態。 |
+| [V2.7.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/07940751ef668e160925596b73f080e11bf3ed70) | 將四個服務入口移到 Runtime 記憶體，移除三個暫時的 DXE 函式替換，提供韌體廠商欄位及獨立交接測試。 | 兩條 Windows 路徑共用這些服務。高位單調計數與韌體膠囊服務仍不支援，重設請求會停機等候手動重啟。主機測試通過。WIN EFI 實機出現紅色重設標記，最後開檔狀態為 80000008，原因尚待確認。 | 選單不變。新增 `probe`、`RT BAD MASK` 及 `V2.7 EBS OK`。 |
 | [V2.6.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/79af35c2997a746ecd5cef4ce0f6afe95d43d5ef) | 新增 `efi` 入口。以機型和 MID 取代固定序號，隨包附上修改後的啟動程式原始碼。 | 主機拒絕 CRC 不符的 EFI。新增測試曾在舊建置環境失敗，改用明確的 ASCII 範圍後，三種模式與三種攔截測試全部通過。實機回報兩個入口都停在 `EBS RETURN OK`，沒有新的畫面。 | 原選單不變。新模式顯示 V2.6 WIN EFI，舊路徑仍可用。 |
 | [V2.5.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/76b9bdee48ad2fc5bca9caa1535a8a8bb81c5713) | 加入 Runtime 時鐘、空變數查詢和退出事件追蹤。 | 建置成功。時鐘換算通過主機測試，尚無實機結果。沒有持久變數。 | 第二列左白為退出事件、中黃為時間、右紫為變數查詢。 |
 | [V2.4.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/6398e96627efa0882dfcdd3abbbc000744ab9868) | 公開 RGB565 framebuffer，保留 BLT 模式。 | 兩種模式均通過 EBS，未見虛擬位址標記。無法僅據此判斷核心停止。 | GOP FB BASE、第一列藍黃綠小格，新增 lumia-blt。 |
