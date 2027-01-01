@@ -6,6 +6,22 @@
 
 上圖把已觀察到的讀數放在一起，方便對照。下文將新版預期輸出與舊版實機證據分開列出。
 
+## 先看獨立測試
+
+`bash m8.sh probe` 會在同一張卡通過前置檢查後，從韌體啟動 M8Probe。它直接使用 DXE 服務，不進入 Windows，也不經過 Windows 路徑的畫面追蹤程式。測試刻意停在結果頁。右側的數值為十六進位。
+
+| 最後的畫面 | 判讀 |
+|---|---|
+| `PROBE SECTION` 或 `PROBE LOAD` 失敗 | 沒有進入內建應用程式，記下狀態碼。 |
+| `PROBE STOP 02 / 03 / 05` | 依序檢查記憶體表、Runtime 指標涵蓋範圍、退出開機服務的結果。記憶體表金鑰失效最多試三次。 |
+| `PROBE STOP 06 / 0B` | 檢查位址轉換前後的 `TABLE ERROR MASK`。位元 0 表示 BootServices 未清空，1、2 分別表示系統表、Runtime 表 CRC 異常。 |
+| `PROBE STOP 07 / 0C` | 位址轉換前或後的時間查詢失敗，或回傳的日期時間超出測試範圍。 |
+| `PROBE STOP 08 / 0A` | 無法建立 ARM32 Runtime 對應，或 `SetVirtualAddressMap` 回傳錯誤。 |
+| `PROBE STOP 0E` | 變數查詢未得到預期的 `EFI_NOT_FOUND`。單獨看到 `8000000E` 是這個查詢的正常結果。 |
+| `PROBE PASS` | 韌體完成了等址轉換和服務測試。Windows 可能使用不同的映射，核心和裝置驅動仍待實機確認。 |
+
+若最後只看到 `ENTER`，保留該行及上方數值。沒有回傳訊息只能確認最後一次畫面更新的位置。需要手動重啟。
+
 ## 一次開機，分三段看
 
 ```mermaid
@@ -22,7 +38,7 @@ flowchart TD
 
 ### 1　Mac 的終端機
 
-這是 V2.6 `efi` 模式依程式碼整理的預期片段，省略重複輸出。第一輪 `m8-sd` 讀的是標準路徑，可能看到 `BOOTMGFW bytes` 為零。要看傳送 FD 之後，第二輪是否選到 Windows 目錄的檔案。
+這是 V2.7 `efi` 模式依程式碼整理的預期片段，省略重複輸出。第一輪 `m8-sd` 讀的是標準路徑，可能看到 `BOOTMGFW bytes` 為零。要看傳送 FD 之後，第二輪是否選到 Windows 目錄的檔案。
 
 ```text
 RM1045 layout OK
@@ -40,12 +56,13 @@ Leaving LK2nd. USB will disconnect.
 
 | 欄位 | 如何判讀 |
 |---|---|
-| `V2.6 WIN EFI` | 新入口的映像已載入，裝置路徑檢查通過，準備執行。 |
-| `V2.6 BOOTARM` | 這次走原本的入口。使用 BLT 時也會顯示同一行。 |
+| `V2.7 WIN EFI` | 新入口的映像已載入，裝置路徑檢查通過，準備執行。 |
+| `V2.7 BOOTARM` | 這次走原本的入口。使用 BLT 時也會顯示同一行。 |
 | `SD ERROR` | 0 表示尚未記錄讀卡錯誤。非零時拍下錯誤碼和 `LAST ABS LBA`。 |
 | `BCD FILE READS` 與 `BCD SECTORS` | 程式可直接讀取磁區。檔案讀取為零時，也可能已讀取 BCD 所在磁區。 |
 | `MAINOS SECTORS` | 第二分割區的累計讀取量，包含重讀。非零表示已存取該區，無法單獨證明核心已執行。 |
-| `EBS RETURN OK` | 退出開機服務成功。此後原本的 UEFI 讀卡及螢幕紀錄可能不再更新。 |
+| `V2.7 EBS OK` | 舊版的 `EBS RETURN OK`。開機服務已退出，後續畫面可能不再更新。 |
+| `RT BAD MASK` | 0 表示 14 個函式入口及 4 個資料指標通過 Runtime 記憶體範圍檢查。`FFFFFFFF` 表示無法比對。其餘值請保留。 |
 
 ### 3　頂部短色塊
 
@@ -74,6 +91,7 @@ Leaving LK2nd. USB will disconnect.
 | `Windows Boot EFI directory missing`、檔案大小或 CRC 不符 | 新入口無法使用該份檔案。確認來源，再用 `lumia` 比對原入口。 |
 | `0xc0000225` | Windows Boot Manager 曾回報 BCD 問題。核對完整 BCD、磁碟與分割區識別碼。只有 `regf` 表頭仍不足以確認內容有效。 |
 | 紅帶與 `DATA ABORT` | 記下 `FAULT PC`、`DFSR`、`DFAR` 和最後服務。V2.1 曾在退出時出現，V2.2 修正了相關路徑。 |
-| 停在 `EBS RETURN OK` | 拍攝整個螢幕，特別是兩列短色塊。下一次只換 EFI 入口，對照最後畫面，不必重寫 SD 卡。 |
+| 停在 `V2.7 EBS OK` | 記錄 `RT BAD MASK` 和兩列色塊，與 `probe` 結果比對。V2.6 的兩條入口都曾停在這裡。 |
+| 兩列色塊下方左側短紅條 | 韌體可能收到重設請求。沒有實作硬體重設，請手動重啟。虛擬位址切換後不再畫這條。 |
 
 回報時請附上版本、啟動指令、最後一段終端輸出及手機全螢幕照片。公開前請遮住序號、IMEI 和個人路徑。

@@ -4,7 +4,23 @@
 
 ![Illustration of the M8 display at the UEFI handoff](../assets/m8.svg)
 
-The illustration combines readings observed on the M8. The guide below distinguishes expected V2.6 output from earlier tests on the phone.
+The illustration combines readings observed on the M8. The guide below distinguishes expected V2.7 output from earlier tests on the phone.
+
+## Start with the independent test
+
+After the card passes preflight, `bash m8.sh probe` starts M8Probe from the firmware. It calls DXE directly without Windows or the Windows tracing layer. It intentionally stops on the results page. Values on the right are hexadecimal.
+
+| Last display | Interpretation |
+|---|---|
+| Failure at `PROBE SECTION` or `PROBE LOAD` | The embedded app did not start. Record the status. |
+| `PROBE STOP 02 / 03 / 05` | Check the memory map, runtime pointer coverage or exit status, respectively. A stale map key permits up to three attempts in total. |
+| `PROBE STOP 06 / 0B` | Check `TABLE ERROR MASK` before or after conversion. Bit 0 means BootServices is still present. Bits 1 and 2 flag system and runtime table CRC errors. |
+| `PROBE STOP 07 / 0C` | The clock failed or returned an out-of-range value before or after conversion. |
+| `PROBE STOP 08 / 0A` | The ARM32 runtime map could not be built or `SetVirtualAddressMap` returned an error. |
+| `PROBE STOP 0E` | The variable query did not return the expected `EFI_NOT_FOUND`. The query status `8000000E` by itself is expected. |
+| `PROBE PASS` | The identity mapping and service checks finished. Windows can use a different mapping. The kernel and hardware drivers still require device testing. |
+
+If the last line says `ENTER`, capture it and the preceding values. The last display update alone cannot identify where execution stopped. Restart manually.
 
 ## Follow a boot in three stages
 
@@ -22,7 +38,7 @@ flowchart TD
 
 ### 1. Watch the Mac terminal
 
-This excerpt shows what the V2.6 code should print in `efi` mode, with repeated lines omitted. The first `m8-sd` check looks in the standard directory, so `BOOTMGFW bytes` may be zero. After the script sends the FD, check that the second pass selects the file under `Windows`.
+This excerpt shows what the V2.7 code should print in `efi` mode, with repeated lines omitted. The first `m8-sd` check looks in the standard directory, so `BOOTMGFW bytes` may be zero. After the script sends the FD, check that the second pass selects the file under `Windows`.
 
 ```text
 RM1045 layout OK
@@ -40,12 +56,13 @@ At this point the loader has selected a file and is ready to transfer control. W
 
 | Field | What it tells you |
 |---|---|
-| `V2.6 WIN EFI` | UEFI loaded the new image, checked its device path, and is ready to start it. |
-| `V2.6 BOOTARM` | The loader selected the original path. BLT-only mode uses the same label. |
+| `V2.7 WIN EFI` | UEFI loaded the new image, checked its device path, and is ready to start it. |
+| `V2.7 BOOTARM` | The loader selected the original path. BLT-only mode uses the same label. |
 | `SD ERROR` | Zero means the loader has recorded no card read errors so far. For a nonzero value, photograph the error code and `LAST ABS LBA`. |
 | `BCD FILE READS` and `BCD SECTORS` | The boot application can read sectors directly. The file counter can stay at zero even after reads from the BCD sectors. |
 | `MAINOS SECTORS` | This counts sectors read from the second partition, including repeated reads. A nonzero value confirms access to MainOS. Kernel execution still needs separate evidence. |
-| `EBS RETURN OK` | UEFI exited boot services successfully. Its card and screen diagnostics may stop updating here. |
+| `V2.7 EBS OK` | Previously `EBS RETURN OK`. Boot services exited. Firmware diagnostics may stop updating here. |
+| `RT BAD MASK` | Zero means the 14 service entry points and four data pointers passed the runtime range check. `FFFFFFFF` means no matching map. Record any other values. |
 
 ### 3. Check the two rows of small color markers
 
@@ -74,6 +91,7 @@ One M8 showed `MAINOS SECTORS 0000A1C0`, `SD ERROR 00000000`, and `EBS RETURN OK
 | `Windows Boot EFI directory missing`, wrong file size, or CRC mismatch | The new path cannot use that file. Verify the source, then try the original path with `lumia` for comparison. |
 | `0xc0000225` | Windows Boot Manager reported a BCD problem in an earlier test. Check the complete store and the disk and partition identifiers. A `regf` header alone cannot establish that the store is valid. |
 | Red band with `DATA ABORT` | Record `FAULT PC`, `DFSR`, `DFAR`, and the last service. V2.1 hit this during exit. V2.2 corrected the affected path. |
-| Screen stays at `EBS RETURN OK` | Photograph the whole screen, including both marker rows. On the next run, change only the EFI path and compare the last screen. Keep the existing card image. |
+| Screen stays at `V2.7 EBS OK` | Capture `RT BAD MASK` and both marker rows. Compare with the `probe` result. Both V2.6 paths had the same last display. |
+| Short red mark below the left edge of the two rows | Firmware may have received a reset request. Restart manually. Hardware reset is unavailable and the marker is suppressed after virtual transition. |
 
 When reporting a result, include the version, command, final terminal output, and a full-screen photo. Redact serial numbers, IMEIs, and personal file paths before posting publicly.

@@ -10,7 +10,7 @@ This procedure runs experimental firmware in RAM. If you already have a working 
 ## 1. Check the phone and the test package
 
 1. On the Mac, have Bash, `shasum`, and `fastboot` from Android SDK Platform-Tools ready. Creating a card image also requires Python 3.
-2. Open the [M8 build workflow](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml). Choose the successful **HTC M8 UEFI V2.6.0-dev** [run 52961669989](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/52961669989) for commit `79af35c2`. Download the ZIP under **Artifacts** and extract it into Downloads. If the artifact expires, a maintainer can use **Run workflow** on a branch at that revision. Keep all files from the same build together.
+2. Open the [M8 build workflow](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml). Choose the successful **HTC M8 UEFI V2.7.0-dev** [run 53148782937](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53148782937) for commit `07940751`. Download the ZIP under **Artifacts** and extract it into Downloads. If the artifact expires, a maintainer can use **Run workflow** on a branch at that revision. Keep all files from the same build together.
 3. With the phone powered off, insert the card. Select **FASTBOOT** from the HTC boot menu and connect the phone to the Mac by USB. Check that the phone displays **FASTBOOT USB**.
 4. Run `fastboot devices` first. If it lists multiple devices, disconnect the others before checking the product and model.
 
@@ -22,17 +22,26 @@ fastboot getvar modelid
 
 Only the Android M8 with `product` set to `m8_ul` and `modelid` set to `0P6B11000` passes the checks in this version. If the product is `LK2ND_MSM8974`, the phone is already in the second-stage loader. Return to the original HTC **FASTBOOT USB** screen.
 
-## 2. Test the Windows EFI path
+## 2. Check the UEFI handoff
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V2.6.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V2.7.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
-bash m8.sh efi
+bash m8.sh probe
 ```
 
 The launcher verifies both firmware files and both scripts, checks the phone model, and starts the loader in RAM. The USB device disconnects and reconnects once. After the script recognizes the second stage, it checks memory, the display, the card, and the BCD store. It then sends the matching FD and passes the Mac’s current UTC time to initialize the clock.
 
-The new mode loads `\Windows\Boot\EFI\BOOTMGFW.EFI` from the ESP. UEFI uses `LoadImage` and `StartImage` with the actual device and file paths. If the file is missing or fails validation, startup stops. The loader never switches to the other EFI application automatically.
+When `M8 V2.7 RT PROBE` appears, the firmware is running its built-in control app. It checks the memory map, exits boot services, reads the clock, calls `SetVirtualAddressMap` with matching virtual and physical addresses, reads the clock again, and queries a missing variable. This run does not launch Windows.
+
+- At `PROBE PASS`, photograph the screen and restart manually in HTC **FASTBOOT USB**. Run the Windows test below in the same directory.
+- At `PROBE STOP` or an `ENTER` line that stays on screen, photograph the full display and check the [troubleshooting guide](DEMO.md). Keep the card unchanged.
+
+```bash
+bash m8.sh efi
+```
+
+The `efi` mode loads `\Windows\Boot\EFI\BOOTMGFW.EFI` from the ESP. UEFI uses `LoadImage` and `StartImage` with the actual device and file paths. If the file is missing or fails validation, startup stops. The loader never switches to the other EFI application automatically.
 
 When the terminal says USB will disconnect, use the [on-screen guide](DEMO.md) to follow the handoff. Leave the cable in place and do not run `fastboot stage` again.
 
@@ -59,7 +68,7 @@ Place both images in `~/Downloads/M8-Lumia-v2/` with the exact filenames below. 
 | `MainOS.img` | 2,753,560,576 | `cf87529ecf9f9db106a5da9fc0a37ac645f00b2486e54a33bbc1455abde00de7` |
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V2.6.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V2.7.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh prepare
 ```

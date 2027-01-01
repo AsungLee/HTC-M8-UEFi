@@ -11,28 +11,29 @@
 > [!IMPORTANT]
 > **目前已在實機讀取 MainOS，並看到 `EBS RETURN OK`。** 這代表 UEFI 開機服務已成功退出。尚未確認 Windows 核心啟動或鎖定畫面出現。封面依實機讀數繪製，屬於示意圖。
 
-## V2.6.0-dev 的新測試
+## V2.7.0-dev 的新測試
 
-同一張 RM-1045 卡上有兩個不同的 EFI 檔案。這版讓兩次測試只改變啟動入口，方便比對哪條路徑能走得更遠。保留相同的卡片內容、前段選單和原有顯示模式。
+V2.6 的兩個 Windows 入口都在 M8 顯示了 `EBS RETURN OK`，之後畫面沒有再更新。V2.7 增加內建測試程式，讓同一台 M8 在不載入 Windows 的情況下，實際退出開機服務並呼叫 Runtime Services。原選單和測試卡都能保留。
 
-| 啟動方式 | 從 EFI 系統分割區讀取 | 手機上的識別字 |
+| 啟動方式 | 程式來源 | 手機上的識別字 |
 |---|---|---|
-| `bash m8.sh efi` | `\Windows\Boot\EFI\BOOTMGFW.EFI` | `V2.6 WIN EFI` |
-| `bash m8.sh lumia` | `\EFI\BOOT\BOOTARM.EFI` | `V2.6 BOOTARM` |
-| `bash m8.sh lumia-blt` | 同上，改用 BLT 繪圖 | `V2.6 BOOTARM` |
+| `bash m8.sh probe` | 韌體內建的 M8Probe | `M8 V2.7 RT PROBE` |
+| `bash m8.sh efi` | `\Windows\Boot\EFI\BOOTMGFW.EFI` | `V2.7 WIN EFI` |
+| `bash m8.sh lumia` | `\EFI\BOOT\BOOTARM.EFI` | `V2.7 BOOTARM` |
+| `bash m8.sh lumia-blt` | 同上，改用 BLT 繪圖 | `V2.7 BOOTARM` |
 
-新版已通過建置、電腦端 EFI 讀取及錯誤攔截測試，**V2.5 與 V2.6 均待實機驗證**。兩條路徑都由 Windows 開機管理程式依 BCD 選擇後續載入方式。
+**先跑一次 `probe`。** 測試會停在 `PROBE PASS` 或 `PROBE STOP`。通過後手動回到 HTC FASTBOOT USB，再選 `efi`。V2.7 的實機測試仍待回報。
 
 ## 已有測試卡
 
-適用於 `m8_ul`、MID `0P6B11000`，且可執行 `fastboot boot` 的手機。插入先前驗證過的 RM-1045 測試卡，回到 HTC **FASTBOOT USB**，接上唯一一台手機。將 V2.6 的 Actions 成品解壓到下載目錄後執行一次。
+適用於 `m8_ul`、MID `0P6B11000`，且可執行 `fastboot boot` 的手機。插入先前驗證過的 RM-1045 測試卡，回到 HTC **FASTBOOT USB**，接上唯一一台手機。將 V2.7 的 Actions 成品解壓到下載目錄後執行一次。
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V2.6.0-dev &&
-bash m8.sh efi
+cd ~/Downloads/HTC-M8-UEFI-V2.7.0-dev &&
+bash m8.sh probe
 ```
 
-腳本會先驗證四個檔案，再檢查裝置與卡片。USB 斷線後請看手機，保留頂部兩列色塊及最後一行的照片。首次準備卡片請先讀[安裝指南](docs/INSTALL.md)。
+腳本會先驗證四個檔案，再檢查裝置與卡片。USB 斷線後請拍攝完整畫面，保留最上方兩列及測試結果。首次準備卡片請先讀[安裝指南](docs/INSTALL.md)。
 
 ## 實機進度
 
@@ -42,7 +43,7 @@ bash m8.sh efi
 | ARM32 韌體 | 由 RAM 執行平台啟動程式，進入 DXE 並提供 GOP。 |
 | 系統讀取 | 使用 Lumia RM-1045 的測試資料，從 FAT32 讀取 BCD，從第二分割區讀取 MainOS 磁區。 |
 | 交接 | V2.1 曾在退出時發生 Data Abort。自 V2.2 起觀察到成功返回。 |
-| 下一個驗證點 | 比對兩個 EFI 入口在交接後的狀態，確認有無新的 Runtime 呼叫或 Windows 畫面。 |
+| 下一個驗證點 | 比對獨立測試與 Windows 的 `RT BAD MASK`，記錄交接後的服務呼叫。 |
 
 ## 這份韌體的限制
 
@@ -53,5 +54,11 @@ bash m8.sh efi
 ## 開發與致謝
 
 M8 的[建置工作流程](.github/workflows/m8-uefi-v100.yml)包含平台修改、UEFI 模組、啟動腳本及打包步驟。[備份工作流程](.github/workflows/m8-source-backup.yml)可建立 Git 封存並驗證還原。
+
+在 Linux x86-64 上安裝 GCC 與 Python 3 後，可在專案根目錄執行 [M8Probe 主機測試](tests/test_m8_probe.py)。參數是包含 `M8Pkg` 的解壓目錄。測試使用模擬的 UEFI 服務，涵蓋金鑰重試、無效記憶體描述、CRC 錯誤與服務失敗。
+
+```bash
+python3 tests/test_m8_probe.py ~/Downloads/HTC-M8-UEFI-V2.7.0-dev
+```
 
 由 [AsungLee](https://github.com/AsungLee) 維護。啟動層採用並修改 [lk2nd 0.16.0](https://github.com/msm8916-mainline/lk2nd/tree/0.16.0)，參考其硬體初始化與啟動設計。感謝 Little Kernel、Qualcomm、lk2nd 與 [TianoCore EDK II](https://github.com/tianocore/edk2/tree/edk2-stable202002) 的貢獻者。保留[基礎程式授權](LICENSE)、[lk2nd 授權](lk2nd/LICENSE)及各來源檔案中的著作權聲明。
