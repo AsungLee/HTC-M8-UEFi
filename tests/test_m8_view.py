@@ -30,6 +30,7 @@ typedef char CHAR8;
 static UINT32 M[16],Active15=1;
 static UINT8 Disk[16][512];
 #define TRUE 1
+#define FALSE 0
 #define Field15(a,b,c,d) ((void)0)
 ''' + part('STATIC UINT32 Overlay310','STATIC EFI_STATUS EFIAPI ReadBImpl') + part('STATIC INTN Match8','STATIC BOOLEAN Fetch14') + r'''
 static int Bio,Live;
@@ -90,6 +91,13 @@ int main(void){
  assert(!Build310() && Free330==6);
  assert(Fetch14(2,buf) && (U32p(buf+20)&0xfffffff)==6 && U32p(buf+24)==0xfffffff);
  assert(!memcmp(before,Disk,sizeof Disk));
+ assert(Free330==6 && Bound340 && !Resize340(3) && Used340==1 && Cl340[0]==7);
+ memcpy(Data290,"abc",3);
+ assert(Fetch14(8,buf) && !memcmp(buf,"abc",3) && buf[3]==0);
+ assert(Fetch14(7,buf) && U32p(buf+92)==3 && U16p(buf+90)==7);
+ assert(Resize340(513)==EFI_VOLUME_FULL && Used340==1 && U32p(Entry340+28)==3);
+ assert(!Resize340(0) && !Used340 && !Next14(7));
+ assert(!memcmp(before,Disk,sizeof Disk));
  Overlay310=0;Sp14=2;
  memset(Disk+3,0,sizeof Disk-3*512);
  for(int i=0;i<3;i++){
@@ -97,6 +105,10 @@ int main(void){
  }
  memset(Disk[9],229,448);
  assert(!Build310() && !Free330 && Spill330==M[6]+10);
+ assert(!Resize340(1025) && Used340==2 && Next14(6)==7 && Next14(7)==0xfffffff);
+ Data290[1024]=42;assert(Fetch14(13,buf) && buf[0]==42);
+ assert(Fetch14(2,buf) && U32p(buf+24)==7 && U32p(buf+28)==0xfffffff);
+ assert(Resize340(4097)==EFI_VOLUME_FULL);
 
 }
 '''

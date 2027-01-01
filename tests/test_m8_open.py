@@ -63,7 +63,10 @@ static int Resolve280(EFI_FILE_PROTOCOL *f,EFI_FILE_PROTOCOL **o,CHAR16 *p,UINT6
  return Found;
 }
 static void Draw151(int n,char *s,int code){Draw++;}
-''' +g[g.index('STATIC UINT8 Data290'):g.index('STATIC EFI_STATUS EFIAPI OpenF(')]+r'''
+static UINT8 Data290[4096],entry[96],*Entry340=entry+64;
+static int Bound340,Fail340;
+static int Resize340(UINTN n){return Fail340;}
+''' +g[g.index('STATIC UINTN Bytes290'):g.index('STATIC EFI_STATUS EFIAPI OpenF(')]+r'''
 int main(void){
  EFI_FILE_PROTOCOL *out=NULL;
  CHAR16 name[]={65,0};
@@ -111,6 +114,20 @@ int main(void){
  assert(!out->Delete(out) && !Present290 && !Bytes290);
  M[15]=6;Checked290=0;assert(!OpenFImpl(&obj,&out,alias,1,0) && Present290);out->Close(out);Present290=0;
  M[15]=12;assert(OpenFImpl(&obj,&out,alias,create,0)==-8);
+ Found=0;Checked290=0;Bound340=1;
+ assert(OpenFImpl(&obj,&out,name,create,0)==-8);
+ assert(OpenFImpl(&obj,&out,alias,create,EFI_FILE_DIRECTORY)==-8);
+ assert(!OpenFImpl(&obj,&out,alias,create,0) && Present290 && entry[0]==0x42);
+ Fail340=-11;n=3;assert(out->Write(out,&n,"x")==-11 && !n && !Bytes290);
+ Fail340=0;n=3;assert(!out->Write(out,&n,"abc") && Bytes290==3);
+ out->Close(out);
+ assert(!OpenFImpl(&obj,&out,alias,3,0));
+ n=3;assert(!out->Read(out,&n,buf) && !memcmp(buf,"abc",3));
+ assert(!out->Delete(out) && !entry[0] && !Bytes290);
+ assert(OpenFImpl(&obj,&out,alias,1,0)==-14);
+ assert(!OpenFImpl(&obj,&out,alias,create,0) && entry[0]==0x42);
+ assert(!out->Delete(out));
+ Bound340=0;Found=-14;
  M[14]=2;Checked290=0;M[15]=2;
  assert(!OpenFImpl(&obj,&out,alias,1,0) && Present290 && !Bytes290);
  out->Close(out);

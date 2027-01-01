@@ -63,6 +63,9 @@ int main(void){
  Gone=1;Note300(1,L"ignored",&G);
  Gone=0;Virtual=1;Note300(0,L"ignored",&G);
  assert(Count300[0]==1 && Count300[1]==1);
+ Virtual=0;
+ for(int i=1;i<=9;i++){G.Data1=i;Note300(0,L"test",&G);}
+ assert(Rows340==6 && Guid340[Next340]==3 && Guid340[(Next340+5)%6]==8 && Vendor300[0]==9);
 }
 '''
     with tempfile.TemporaryDirectory() as tmp:
