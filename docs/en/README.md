@@ -11,31 +11,31 @@ This project loads Windows Phone 8.1 Boot Manager from a microSD card on the And
 > [!IMPORTANT]
 > **The M8 has read MainOS sectors and displayed `EBS RETURN OK` on real hardware.** This confirms that UEFI exited boot services successfully. We have yet to confirm that the Windows kernel starts or that the lock screen appears. The banner illustrates readings from the phone.
 
-## What V3.2.0-dev tests
+## What V3.3.0-dev tests
 
-V3.1 accessed FAT before enabling SDCC2 and failed at relative sector 0x21B with 80000007. V3.2 validates live reads before building the RAM view. If you completed the previous comparison, run only `bash m8.sh lumia-view` on the same card.
+V3.2 enabled live reads but stopped at FAT STEP 6 with 8000000B. V3.3 handles directory boundaries and can extend the directory chain in memory. Keep the same card and run `bash m8.sh lumia-view`.
 
 | Command | Application source | On-screen label |
 |---|---|---|
-| `bash m8.sh probe` | M8Probe inside the firmware | `M8 V3.2 RT PROBE` |
-| `bash m8.sh efi` | `\Windows\Boot\EFI\BOOTMGFW.EFI` | `V3.2 WIN EFI` |
-| `bash m8.sh resume` | Same EFI with simulated empty RAM marker | `V3.2 WIN EFI` |
-| `bash m8.sh lumia` | `\EFI\BOOT\BOOTARM.EFI` | `V3.2 BOOTARM` |
-| `bash m8.sh lumia-up` | Same path with one Up key on an idle first read | `V3.2 UP TEST` |
-| `bash m8.sh lumia-next` | File interface only | `V3.2 UP RESUME` |
-| `bash m8.sh lumia-view` | FAT directory overlay | `V3.2 FAT VIEW` |
-| `bash m8.sh lumia-blt` | `\EFI\BOOT\BOOTARM.EFI` with BLT-only graphics | `V3.2 BOOTARM` |
+| `bash m8.sh probe` | M8Probe inside the firmware | `M8 V3.3 RT PROBE` |
+| `bash m8.sh efi` | `\Windows\Boot\EFI\BOOTMGFW.EFI` | `V3.3 WIN EFI` |
+| `bash m8.sh resume` | Same EFI with simulated empty RAM marker | `V3.3 WIN EFI` |
+| `bash m8.sh lumia` | `\EFI\BOOT\BOOTARM.EFI` | `V3.3 BOOTARM` |
+| `bash m8.sh lumia-up` | Same path with one Up key on an idle first read | `V3.3 UP TEST` |
+| `bash m8.sh lumia-next` | File interface only | `V3.3 UP RESUME` |
+| `bash m8.sh lumia-view` | FAT directory overlay | `V3.3 FAT VIEW` |
+| `bash m8.sh lumia-blt` | `\EFI\BOOT\BOOTARM.EFI` with BLT-only graphics | `V3.3 BOOTARM` |
 
-**Run `probe` first.** It ends at `PROBE PASS` or `PROBE STOP`. After a pass, restart manually in HTC FASTBOOT USB and choose `lumia`. V3.2 awaits hardware testing.
+**Run `probe` first.** It ends at `PROBE PASS` or `PROBE STOP`. After a pass, restart manually in HTC FASTBOOT USB and choose `lumia`. V3.3 awaits hardware testing.
 
 ## Quick start with a prepared card
 
 Use an Android M8 with product ID `m8_ul`, model ID `0P6B11000`, and support for `fastboot boot`. If you need to prepare a card, start with the [setup guide](INSTALL.md).
 
-Insert the verified RM-1045 card, enter HTC **FASTBOOT USB**, and connect only the test phone to your Mac. Extract the V3.2 Actions artifact into Downloads, then run these commands once.
+Insert the verified RM-1045 card, enter HTC **FASTBOOT USB**, and connect only the test phone to your Mac. Extract the V3.3 Actions artifact into Downloads, then run these commands once.
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V3.2.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.3.0-dev &&
 bash m8.sh probe
 ```
 
@@ -64,10 +64,10 @@ The [M8 build workflow](../../.github/workflows/m8-uefi-v100.yml) contains the p
 Run the [M8Probe host test](../../tests/test_m8_probe.py) from the repository root on x86-64 Linux with GCC and Python 3. Pass the extracted directory containing `M8Pkg`. Mock UEFI services exercise key retries, malformed descriptors, CRC errors and failed calls.
 
 ```bash
-python3 tests/test_m8_probe.py ~/Downloads/HTC-M8-UEFI-V3.2.0-dev
-python3 tests/test_m8_open.py ~/Downloads/HTC-M8-UEFI-V3.2.0-dev
-python3 tests/test_m8_reset.py ~/Downloads/HTC-M8-UEFI-V3.2.0-dev
-python3 tests/test_m8_view.py ~/Downloads/HTC-M8-UEFI-V3.2.0-dev
+python3 tests/test_m8_probe.py ~/Downloads/HTC-M8-UEFI-V3.3.0-dev
+python3 tests/test_m8_open.py ~/Downloads/HTC-M8-UEFI-V3.3.0-dev
+python3 tests/test_m8_reset.py ~/Downloads/HTC-M8-UEFI-V3.3.0-dev
+python3 tests/test_m8_view.py ~/Downloads/HTC-M8-UEFI-V3.3.0-dev
 ```
 
 Maintained by [AsungLee](https://github.com/AsungLee). The boot layer adapts [lk2nd 0.16.0](https://github.com/msm8916-mainline/lk2nd/tree/0.16.0) and draws on its hardware initialization and boot design. Thanks to the contributors to Little Kernel, Qualcomm, lk2nd, and [TianoCore EDK II](https://github.com/tianocore/edk2/tree/edk2-stable202002). The [base license](../../LICENSE), [lk2nd license](../../lk2nd/LICENSE), and copyright notices in the source files remain in place.

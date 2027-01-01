@@ -10,7 +10,7 @@
 ## 1　確認機型與測試包
 
 1. 在 Mac 上準備 Bash、`shasum` 和 Android SDK Platform-Tools 的 `fastboot`。製作映像另需 Python 3。
-2. 到 [M8 建置頁](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml)，開啟成功的 **HTC M8 UEFI V3.2.0-dev**，選擇提交 `66f274b6`（[執行編號 53164384193](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53164384193)）的成品，在 Artifacts 下載並解壓縮。若成品已到期，維護者可在相同版本的分支使用 **Run workflow** 重新建置。請勿混用不同建置的檔案。
+2. 到 [M8 建置頁](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml)，開啟成功的 **HTC M8 UEFI V3.3.0-dev**，選擇提交 `deaa8996`（[執行編號 53165098316](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53165098316)）的成品，在 Artifacts 下載並解壓縮。若成品已到期，維護者可在相同版本的分支使用 **Run workflow** 重新建置。請勿混用不同建置的檔案。
 3. 關機後插入測試卡。從 HTC 開機選單選擇 **FASTBOOT**，以 USB 連到 Mac。螢幕應顯示 **FASTBOOT USB**。只接一台測試機。
 4. 在終端機確認裝置。若第一行列出多台裝置，先拔掉其他裝置。
 
@@ -25,14 +25,14 @@ fastboot getvar modelid
 ## 2　先檢查 UEFI 交接
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V3.2.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.3.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh probe
 ```
 
 `m8.sh` 會校驗兩個韌體檔和兩個腳本，確認機型，在 RAM 啟動載入器。USB 會重新列舉一次。腳本辨識到第二階段後，再檢查記憶體、顯示、卡片和 BCD，並傳送配對的 FD。使用電腦當下的 UTC 時間初始化時鐘。
 
-畫面顯示 `M8 V3.2 RT PROBE` 時，執行的是韌體內建程式。它會檢查記憶體表、退出開機服務、讀取時間、使用相同實體與虛擬位址呼叫 `SetVirtualAddressMap`，再次讀取時間並查詢一個不存在的變數。這一輪不執行卡上的 Windows 程式。
+畫面顯示 `M8 V3.3 RT PROBE` 時，執行的是韌體內建程式。它會檢查記憶體表、退出開機服務、讀取時間、使用相同實體與虛擬位址呼叫 `SetVirtualAddressMap`，再次讀取時間並查詢一個不存在的變數。這一輪不執行卡上的 Windows 程式。
 
 - 若出現 `PROBE PASS`，拍下畫面，手動重新啟動並回到 HTC **FASTBOOT USB**。在同一目錄執行下方的 Windows 測試。
 - 若出現 `PROBE STOP`，或停在某行 `ENTER`，先拍下完整畫面和數值，對照[故障說明](DEMO.md)。請勿重寫卡片。
@@ -45,11 +45,11 @@ bash m8.sh efi
 
 看到 USB 即將斷線的訊息後，請看[手機畫面判讀](DEMO.md)。此時不必重插 USB，也不要再執行 `fastboot stage`。
 
-### V3.2 空標記對照
+### V3.3 空標記對照
 
-V3.1 在啟用 SDCC2 前讀取 FAT，實機在相對磁區 0x21B 回報 80000007。V3.2 先驗證讀卡，再建立 RAM 目錄。已完成上一版對照的裝置只需跑 `bash m8.sh lumia-view`，保留原卡。
+V3.2 已啟用讀卡，但在 FAT STEP 6 回報 8000000B。V3.3 支援跨磁區的目錄及在 RAM 延伸目錄鏈。沿用同一張卡，執行 `bash m8.sh lumia-view`。
 
-FAT VIEW INIT 失敗時請拍下代碼，不要格式化。此模式需要原有 Boot 目錄、無名稱衝突，且結尾同一磁區至少有四格空位。FAT RAW READS 和 FAT FS READS 分別記錄外部區塊讀取與內部檔案查找命中模擬磁區的次數。若仍失敗，請拍下 FAT STEP、FAT REL LBA 和 SD ERROR。
+SPILL ABS LBA 表示沿用下一個磁區。RAM FAT CLUSTER 表示只在記憶體延伸目錄。FAT STEP 8 會在前 1024 個 FAT 磁區內尋找空閒叢集並核對副本。若失敗，請拍下完整畫面，保留原卡。FAT RAW READS 和 FAT FS READS 分別記錄外部區塊讀取與內部檔案查找命中模擬磁區的次數。若仍失敗，請拍下 FAT STEP、FAT REL LBA 和 SD ERROR。
 
 ### V3.0 重設對照
 
@@ -88,7 +88,7 @@ FAT VIEW INIT 失敗時請拍下代碼，不要格式化。此模式需要原有
 | `MainOS.img` | 2,753,560,576 | `cf87529ecf9f9db106a5da9fc0a37ac645f00b2486e54a33bbc1455abde00de7` |
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V3.2.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.3.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh prepare
 ```
