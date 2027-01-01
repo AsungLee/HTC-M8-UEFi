@@ -10,7 +10,7 @@
 ## 1　確認機型與測試包
 
 1. 在 Mac 上準備 Bash、`shasum` 和 Android SDK Platform-Tools 的 `fastboot`。製作映像另需 Python 3。
-2. 到 [M8 建置頁](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml)，開啟成功的 **HTC M8 UEFI V2.8.0-dev**，選擇提交 `d78bf2fb`（[執行編號 53150084264](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53150084264)）的成品，在 Artifacts 下載並解壓縮。若成品已到期，維護者可在相同版本的分支使用 **Run workflow** 重新建置。請勿混用不同建置的檔案。
+2. 到 [M8 建置頁](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml)，開啟成功的 **HTC M8 UEFI V2.9.0-dev**，選擇提交 `7f47d848`（[執行編號 53150756007](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53150756007)）的成品，在 Artifacts 下載並解壓縮。若成品已到期，維護者可在相同版本的分支使用 **Run workflow** 重新建置。請勿混用不同建置的檔案。
 3. 關機後插入測試卡。從 HTC 開機選單選擇 **FASTBOOT**，以 USB 連到 Mac。螢幕應顯示 **FASTBOOT USB**。只接一台測試機。
 4. 在終端機確認裝置。若第一行列出多台裝置，先拔掉其他裝置。
 
@@ -25,14 +25,14 @@ fastboot getvar modelid
 ## 2　先檢查 UEFI 交接
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V2.8.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V2.9.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh probe
 ```
 
 `m8.sh` 會校驗兩個韌體檔和兩個腳本，確認機型，在 RAM 啟動載入器。USB 會重新列舉一次。腳本辨識到第二階段後，再檢查記憶體、顯示、卡片和 BCD，並傳送配對的 FD。使用電腦當下的 UTC 時間初始化時鐘。
 
-畫面顯示 `M8 V2.8 RT PROBE` 時，執行的是韌體內建程式。它會檢查記憶體表、退出開機服務、讀取時間、使用相同實體與虛擬位址呼叫 `SetVirtualAddressMap`，再次讀取時間並查詢一個不存在的變數。這一輪不執行卡上的 Windows 程式。
+畫面顯示 `M8 V2.9 RT PROBE` 時，執行的是韌體內建程式。它會檢查記憶體表、退出開機服務、讀取時間、使用相同實體與虛擬位址呼叫 `SetVirtualAddressMap`，再次讀取時間並查詢一個不存在的變數。這一輪不執行卡上的 Windows 程式。
 
 - 若出現 `PROBE PASS`，拍下畫面，手動重新啟動並回到 HTC **FASTBOOT USB**。在同一目錄執行下方的 Windows 測試。
 - 若出現 `PROBE STOP`，或停在某行 `ENTER`，先拍下完整畫面和數值，對照[故障說明](DEMO.md)。請勿重寫卡片。
@@ -44,6 +44,12 @@ bash m8.sh efi
 `efi` 使用卡上現有的 `\Windows\Boot\EFI\BOOTMGFW.EFI`。透過 UEFI 的 `LoadImage` 和 `StartImage` 執行，保留實際的裝置與檔案路徑。檔案缺失或內容不符就停止，沒有自動切換到另一份 EFI。
 
 看到 USB 即將斷線的訊息後，請看[手機畫面判讀](DEMO.md)。此時不必重插 USB，也不要再執行 `fastboot stage`。
+
+### 首次開機標記實驗
+
+先用 `bash m8.sh efi`。只允許在 RAM 暫存 ESP 上缺少的 `\Windows\System32\boot\FirstBootPostFlash.Done`，最多 4096 位元組。檔案介面以外的讀取仍看到實體卡原貌。實體卡上的既有檔案不會被覆蓋。
+
+若看到 `RAM MARK CREATED 00000000`，接著是重設要求，手動回到 HTC FASTBOOT USB，於同一目錄執行 `bash m8.sh resume`。它只會模擬一個空檔案，畫面會在首次查找時顯示 `RAM MARK SIMULATED`。若看到 `RAM MARK BYTES` 非零或標記已被其他行覆蓋，先拍照回報。此模式不會還原資料、保存進度或執行硬體重設。
 
 ## 3　同一張卡交叉測試
 
@@ -68,7 +74,7 @@ bash m8.sh efi
 | `MainOS.img` | 2,753,560,576 | `cf87529ecf9f9db106a5da9fc0a37ac645f00b2486e54a33bbc1455abde00de7` |
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V2.8.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V2.9.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh prepare
 ```

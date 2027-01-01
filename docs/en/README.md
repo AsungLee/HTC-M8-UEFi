@@ -11,27 +11,28 @@ This project loads Windows Phone 8.1 Boot Manager from a microSD card on the And
 > [!IMPORTANT]
 > **The M8 has read MainOS sectors and displayed `EBS RETURN OK` on real hardware.** This confirms that UEFI exited boot services successfully. We have yet to confirm that the Windows kernel starts or that the lock screen appears. The banner illustrates readings from the phone.
 
-## What V2.8.0-dev tests
+## What V2.9.0-dev tests
 
-The V2.7 WIN EFI test showed the reset marker after a write-protected open. V2.8 looks up the file first, keeps storage read-only and reports the reset phase, type and status when visible. If you already ran the independent check, retest with `bash m8.sh efi`. Keep the original menu and card layout.
+WIN EFI on V2.8 requested a cold reset before exit. V2.9 lets `efi` create a missing `FirstBootPostFlash.Done` marker in RAM. Keep the original card and photograph the reset screen. Only use `resume` after observing creation of an empty marker. This simulation cannot confirm that first boot completed.
 
 | Command | Application source | On-screen label |
 |---|---|---|
-| `bash m8.sh probe` | M8Probe inside the firmware | `M8 V2.8 RT PROBE` |
-| `bash m8.sh efi` | `\Windows\Boot\EFI\BOOTMGFW.EFI` | `V2.8 WIN EFI` |
-| `bash m8.sh lumia` | `\EFI\BOOT\BOOTARM.EFI` | `V2.8 BOOTARM` |
-| `bash m8.sh lumia-blt` | `\EFI\BOOT\BOOTARM.EFI` with BLT-only graphics | `V2.8 BOOTARM` |
+| `bash m8.sh probe` | M8Probe inside the firmware | `M8 V2.9 RT PROBE` |
+| `bash m8.sh efi` | `\Windows\Boot\EFI\BOOTMGFW.EFI` | `V2.9 WIN EFI` |
+| `bash m8.sh resume` | Same EFI with simulated empty RAM marker | `V2.9 WIN EFI` |
+| `bash m8.sh lumia` | `\EFI\BOOT\BOOTARM.EFI` | `V2.9 BOOTARM` |
+| `bash m8.sh lumia-blt` | `\EFI\BOOT\BOOTARM.EFI` with BLT-only graphics | `V2.9 BOOTARM` |
 
-**Run `probe` first.** It ends at `PROBE PASS` or `PROBE STOP`. After a pass, restart manually in HTC FASTBOOT USB and choose `efi`. Device testing of V2.8 is pending.
+**Run `probe` first.** It ends at `PROBE PASS` or `PROBE STOP`. After a pass, restart manually in HTC FASTBOOT USB and choose `efi`. Device testing of V2.9 is pending.
 
 ## Quick start with a prepared card
 
 Use an Android M8 with product ID `m8_ul`, model ID `0P6B11000`, and support for `fastboot boot`. If you need to prepare a card, start with the [setup guide](INSTALL.md).
 
-Insert the verified RM-1045 card, enter HTC **FASTBOOT USB**, and connect only the test phone to your Mac. Extract the V2.8 Actions artifact into Downloads, then run these commands once.
+Insert the verified RM-1045 card, enter HTC **FASTBOOT USB**, and connect only the test phone to your Mac. Extract the V2.9 Actions artifact into Downloads, then run these commands once.
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V2.8.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V2.9.0-dev &&
 bash m8.sh probe
 ```
 
@@ -60,7 +61,7 @@ The [M8 build workflow](../../.github/workflows/m8-uefi-v100.yml) contains the p
 Run the [M8Probe host test](../../tests/test_m8_probe.py) from the repository root on x86-64 Linux with GCC and Python 3. Pass the extracted directory containing `M8Pkg`. Mock UEFI services exercise key retries, malformed descriptors, CRC errors and failed calls.
 
 ```bash
-python3 tests/test_m8_probe.py ~/Downloads/HTC-M8-UEFI-V2.8.0-dev
+python3 tests/test_m8_probe.py ~/Downloads/HTC-M8-UEFI-V2.9.0-dev
 ```
 
 Maintained by [AsungLee](https://github.com/AsungLee). The boot layer adapts [lk2nd 0.16.0](https://github.com/msm8916-mainline/lk2nd/tree/0.16.0) and draws on its hardware initialization and boot design. Thanks to the contributors to Little Kernel, Qualcomm, lk2nd, and [TianoCore EDK II](https://github.com/tianocore/edk2/tree/edk2-stable202002). The [base license](../../LICENSE), [lk2nd license](../../lk2nd/LICENSE), and copyright notices in the source files remain in place.

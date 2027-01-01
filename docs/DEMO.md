@@ -22,6 +22,12 @@
 
 若最後只看到 `ENTER`，保留該行及上方數值。沒有回傳訊息只能確認最後一次畫面更新的位置。需要手動重啟。
 
+### 首次開機標記實驗
+
+先用 `bash m8.sh efi`。只允許在 RAM 暫存 ESP 上缺少的 `\Windows\System32\boot\FirstBootPostFlash.Done`，最多 4096 位元組。檔案介面以外的讀取仍看到實體卡原貌。實體卡上的既有檔案不會被覆蓋。
+
+若看到 `RAM MARK CREATED 00000000`，接著是重設要求，手動回到 HTC FASTBOOT USB，於同一目錄執行 `bash m8.sh resume`。它只會模擬一個空檔案，畫面會在首次查找時顯示 `RAM MARK SIMULATED`。若看到 `RAM MARK BYTES` 非零或標記已被其他行覆蓋，先拍照回報。此模式不會還原資料、保存進度或執行硬體重設。
+
 ## 一次開機，分三段看
 
 ```mermaid
@@ -38,7 +44,7 @@ flowchart TD
 
 ### 1　Mac 的終端機
 
-這是 V2.8 `efi` 模式依程式碼整理的預期片段，省略重複輸出。第一輪 `m8-sd` 讀的是標準路徑，可能看到 `BOOTMGFW bytes` 為零。要看傳送 FD 之後，第二輪是否選到 Windows 目錄的檔案。
+這是 V2.9 `efi` 模式依程式碼整理的預期片段，省略重複輸出。第一輪 `m8-sd` 讀的是標準路徑，可能看到 `BOOTMGFW bytes` 為零。要看傳送 FD 之後，第二輪是否選到 Windows 目錄的檔案。
 
 ```text
 RM1045 layout OK
@@ -56,14 +62,14 @@ Leaving LK2nd. USB will disconnect.
 
 | 欄位 | 如何判讀 |
 |---|---|
-| `V2.8 WIN EFI` | 新入口的映像已載入，裝置路徑檢查通過，準備執行。 |
-| `V2.8 BOOTARM` | 這次走原本的入口。使用 BLT 時也會顯示同一行。 |
+| `V2.9 WIN EFI` | 新入口的映像已載入，裝置路徑檢查通過，準備執行。 |
+| `V2.9 BOOTARM` | 這次走原本的入口。使用 BLT 時也會顯示同一行。 |
 | `SD ERROR` | 0 表示尚未記錄讀卡錯誤。非零時拍下錯誤碼和 `LAST ABS LBA`。 |
 | `BCD FILE READS` 與 `BCD SECTORS` | 程式可直接讀取磁區。檔案讀取為零時，也可能已讀取 BCD 所在磁區。 |
 | `MAINOS SECTORS` | 第二分割區的累計讀取量，包含重讀。非零表示已存取該區，無法單獨證明核心已執行。 |
 | `RW LOOKUP`、`CREATE LOOKUP` | 最近一次要求讀寫或建立檔案時的查找結果。0 表示找到，8000000E 表示找不到。此欄會被後續記憶體表查詢覆蓋。寫入仍被拒絕。 |
 | `RESET BEFORE EXIT` 或 `RESET AFTER EXIT` | 退出事件之前或之後收到重設要求。右側是類型，下行是呼叫者給的狀態碼。0 也可能伴隨重設。拍照後手動重啟。 |
-| `V2.8 EBS OK` | 舊版的 `EBS RETURN OK`。開機服務已退出，後續畫面可能不再更新。 |
+| `V2.9 EBS OK` | 舊版的 `EBS RETURN OK`。開機服務已退出，後續畫面可能不再更新。 |
 | `RT BAD MASK` | 0 表示 14 個函式入口及 4 個資料指標通過 Runtime 記憶體範圍檢查。`FFFFFFFF` 表示無法比對。其餘值請保留。 |
 
 ### 3　頂部短色塊
@@ -93,7 +99,7 @@ Leaving LK2nd. USB will disconnect.
 | `Windows Boot EFI directory missing`、檔案大小或 CRC 不符 | 新入口無法使用該份檔案。確認來源，再用 `lumia` 比對原入口。 |
 | `0xc0000225` | Windows Boot Manager 曾回報 BCD 問題。核對完整 BCD、磁碟與分割區識別碼。只有 `regf` 表頭仍不足以確認內容有效。 |
 | 紅帶與 `DATA ABORT` | 記下 `FAULT PC`、`DFSR`、`DFAR` 和最後服務。V2.1 曾在退出時出現，V2.2 修正了相關路徑。 |
-| 停在 `V2.8 EBS OK` | 記錄 `RT BAD MASK` 和兩列色塊，與 `probe` 結果比對。V2.6 的兩條入口都曾停在這裡。 |
+| 停在 `V2.9 EBS OK` | 記錄 `RT BAD MASK` 和兩列色塊，與 `probe` 結果比對。V2.6 的兩條入口都曾停在這裡。 |
 | 兩列色塊下方左側短紅條 | 韌體可能收到重設請求。沒有實作硬體重設，請手動重啟。虛擬位址切換後不再畫這條。 |
 
 回報時請附上版本、啟動指令、最後一段終端輸出及手機全螢幕照片。公開前請遮住序號、IMEI 和個人路徑。

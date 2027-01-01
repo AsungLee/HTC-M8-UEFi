@@ -4,7 +4,7 @@
 
 ![Illustration of the M8 display at the UEFI handoff](../assets/m8.svg)
 
-The illustration combines readings observed on the M8. The guide below distinguishes expected V2.8 output from earlier tests on the phone.
+The illustration combines readings observed on the M8. The guide below distinguishes expected V2.9 output from earlier tests on the phone.
 
 ## Start with the independent test
 
@@ -22,6 +22,12 @@ After the card passes preflight, `bash m8.sh probe` starts M8Probe from the firm
 
 If the last line says `ENTER`, capture it and the preceding values. The last display update alone cannot identify where execution stopped. Restart manually.
 
+### First boot marker experiment
+
+Start with `bash m8.sh efi`. Only a missing `\Windows\System32\boot\FirstBootPostFlash.Done` on the ESP can be created in RAM, up to 4096 bytes. Raw sector reads still see the underlying card. An existing file stays untouched.
+
+If `RAM MARK CREATED 00000000` is followed by a reset request, restart manually into HTC FASTBOOT USB and run `bash m8.sh resume` from the same directory. This simulates an empty file and shows `RAM MARK SIMULATED` on first lookup. If `RAM MARK BYTES` is nonzero or the marker row has been overwritten, photograph the result first. This mode does not restore contents, persist progress or reset hardware.
+
 ## Follow a boot in three stages
 
 ```mermaid
@@ -38,7 +44,7 @@ flowchart TD
 
 ### 1. Watch the Mac terminal
 
-This excerpt shows what the V2.8 code should print in `efi` mode, with repeated lines omitted. The first `m8-sd` check looks in the standard directory, so `BOOTMGFW bytes` may be zero. After the script sends the FD, check that the second pass selects the file under `Windows`.
+This excerpt shows what the V2.9 code should print in `efi` mode, with repeated lines omitted. The first `m8-sd` check looks in the standard directory, so `BOOTMGFW bytes` may be zero. After the script sends the FD, check that the second pass selects the file under `Windows`.
 
 ```text
 RM1045 layout OK
@@ -56,14 +62,14 @@ At this point the loader has selected a file and is ready to transfer control. W
 
 | Field | What it tells you |
 |---|---|
-| `V2.8 WIN EFI` | UEFI loaded the new image, checked its device path, and is ready to start it. |
-| `V2.8 BOOTARM` | The loader selected the original path. BLT-only mode uses the same label. |
+| `V2.9 WIN EFI` | UEFI loaded the new image, checked its device path, and is ready to start it. |
+| `V2.9 BOOTARM` | The loader selected the original path. BLT-only mode uses the same label. |
 | `SD ERROR` | Zero means the loader has recorded no card read errors so far. For a nonzero value, photograph the error code and `LAST ABS LBA`. |
 | `BCD FILE READS` and `BCD SECTORS` | The boot application can read sectors directly. The file counter can stay at zero even after reads from the BCD sectors. |
 | `MAINOS SECTORS` | This counts sectors read from the second partition, including repeated reads. A nonzero value confirms access to MainOS. Kernel execution still needs separate evidence. |
 | `RW LOOKUP` or `CREATE LOOKUP` | Latest lookup on a write or create request. Zero means found and 8000000E means missing. A new memory map can overwrite this row. Writes remain blocked. |
 | `RESET BEFORE EXIT` or `RESET AFTER EXIT` | A reset request arrived before or after the exit event. The value is the type. The next row is the caller-supplied status, which may be zero. Photograph the screen and restart manually. |
-| `V2.8 EBS OK` | Previously `EBS RETURN OK`. Boot services exited. Firmware diagnostics may stop updating here. |
+| `V2.9 EBS OK` | Previously `EBS RETURN OK`. Boot services exited. Firmware diagnostics may stop updating here. |
 | `RT BAD MASK` | Zero means the 14 service entry points and four data pointers passed the runtime range check. `FFFFFFFF` means no matching map. Record any other values. |
 
 ### 3. Check the two rows of small color markers
@@ -93,7 +99,7 @@ One M8 showed `MAINOS SECTORS 0000A1C0`, `SD ERROR 00000000`, and `EBS RETURN OK
 | `Windows Boot EFI directory missing`, wrong file size, or CRC mismatch | The new path cannot use that file. Verify the source, then try the original path with `lumia` for comparison. |
 | `0xc0000225` | Windows Boot Manager reported a BCD problem in an earlier test. Check the complete store and the disk and partition identifiers. A `regf` header alone cannot establish that the store is valid. |
 | Red band with `DATA ABORT` | Record `FAULT PC`, `DFSR`, `DFAR`, and the last service. V2.1 hit this during exit. V2.2 corrected the affected path. |
-| Screen stays at `V2.8 EBS OK` | Capture `RT BAD MASK` and both marker rows. Compare with the `probe` result. Both V2.6 paths had the same last display. |
+| Screen stays at `V2.9 EBS OK` | Capture `RT BAD MASK` and both marker rows. Compare with the `probe` result. Both V2.6 paths had the same last display. |
 | Short red mark below the left edge of the two rows | Firmware may have received a reset request. Restart manually. Hardware reset is unavailable and the marker is suppressed after virtual transition. |
 
 When reporting a result, include the version, command, final terminal output, and a full-screen photo. Redact serial numbers, IMEIs, and personal file paths before posting publicly.
