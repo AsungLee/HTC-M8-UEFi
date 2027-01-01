@@ -32,6 +32,7 @@ static UINT8 Disk[16][512];
 #define TRUE 1
 #define FALSE 0
 #define Field15(a,b,c,d) ((void)0)
+#define Apply360(a,b,c,d,e) ((void)0)
 ''' + part('STATIC UINT32 Overlay310','STATIC EFI_STATUS EFIAPI ReadBImpl') + part('STATIC INTN Match8','STATIC BOOLEAN Fetch14') + r'''
 static int Bio,Live;
 static int ReadB(int *dev,int id,UINTN i,UINTN size,void *B){

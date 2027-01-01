@@ -4,16 +4,22 @@
 
 Versions appear newest first. Each version links to the corresponding commit. Hardware results come from tests on the phone. A successful GitHub Actions build or simulated test alone cannot establish that the phone boots. V1 and V2 are development builds.
 
-## V2.x
+## V3.x
 
 | Version | Changes | Issues, fixes, and test results | Interface and diagnostics |
 |---|---|---|---|
-| [V3.5.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/08246d357ba3154855c2ab254aa1cc5d870d3e8b) | Read and enumerate SetupMode and SecureBoot. Add an offline BCD report. | Correct blanket not-found results. The cause of the cold reset request remains unknown. | Keep the menu and separate successful reads, misses and short buffers. |
+| [V3.6.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/d96cebf800b32e081f4073e82c6796965f3fe520) | Add winload to select the existing default loader in the RAM-only one-time sequence. | Verify 48 BCD sectors through both disk views. Reset cause and Windows startup await hardware results. | Menu unchanged. New WIN PLAN, FAT AUTO, MainOS offsets and MFT counter. |
+| [V3.5.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/08246d357ba3154855c2ab254aa1cc5d870d3e8b) | Read and enumerate SetupMode and SecureBoot. Add an offline BCD report. | Correct blanket not-found results. Hardware showed two successful reads and six misses, then a cold reset request from 15567C3A. | Keep the menu and separate successful reads, misses and short buffers. |
 | [V3.4.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/ef6681465b34007528c1e55c00cd07e594965baf) | Support RAM marker writes with synchronized FAT data, directory and cluster links. | Fixed read-only handling of the simulated file in lumia-view. Hardware confirmed a successful open and a pre-exit reset request. | Menu retained. Show up to seven variable reads on pre-exit reset. |
 | [V3.3.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/deaa8996ce6818bedc638cfa4fda5a1378b2fcf0) | Support directory spill and RAM-only extension. | Fixed premature 8000000B when fewer than four slots remain. On hardware the directory worked, but open returned 80000008. | Added SPILL ABS LBA and RAM FAT CLUSTER. |
 | [V3.2.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/66f274b60a86d10eacfeaa0a572eb02d42010e56) | Validate SDCC2 before the FAT overlay. | V3.1 lumia-view failed at relative sector 21B. The simulated marker in lumia-next still led to a pre-exit reset. V3.2 enabled live reads and reached FAT STEP 6. | Added FAT STEP and separate hit counters. Original menu retained. |
 | [V3.1.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/474913690d8413138d723673663decb6e876d173) | Compare file and FAT marker views. | V3.0 Up still requested reset before exit. V3.1 overlays one directory sector in memory only. | Menu unchanged. Added UP RESUME and FAT VIEW. |
 | [V3.0.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/cc00ee97ac08ff005546e4e392c69999f36f65ba) | BOOTARM gains a RAM marker and optional single Up key. | Fixed the missing lumia marker path. Physical media remain read-only. WIN EFI created the marker on hardware and still requested a cold reset before exit. | Original menu preserved. Added reset caller, protocol GUID and variable diagnostics. |
+
+## V2.x
+
+| Version | Changes | Issues, fixes, and test results | Interface and diagnostics |
+|---|---|---|---|
 | [V2.9.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/7f47d84895c9e90c171585ea02c468ee534e966e) | Added a 4 KiB volatile first boot marker and empty-file comparison. | Preserve the middle of long paths on lookup misses. BOOTARM returned 80000008. WIN EFI still requested reset with the simulated marker. | Same menu, new RAM MARK labels and resume command. |
 | [V2.8.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/d78bf2fbd4d0aa204ea23e601408cd2bb2899362) | Resolve read/write opens first and immediately close temporary handles. | Distinguish a missing file from write protection. Storage remains read-only and restart is manual. Device showed CREATE LOOKUP 8000000E, open 80000008 and a pre-exit cold reset. | RW LOOKUP, CREATE LOOKUP, reset phase, type and status. |
 | [V2.7.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/07940751ef668e160925596b73f080e11bf3ed70) | Moved four service entry points to runtime memory, removed three temporary DXE overrides, supplied the vendor field and added a standalone handoff test. | Both Windows paths share these services. The high counter and capsule services remain unsupported. A reset request halts for manual restart. Host tests passed. WIN EFI displayed the red reset marker with a last open status of 80000008. The cause remains unconfirmed. | Same menu. Added `probe`, `RT BAD MASK` and `V2.7 EBS OK`. |

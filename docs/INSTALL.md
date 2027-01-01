@@ -10,7 +10,7 @@
 ## 1　確認機型與測試包
 
 1. 在 Mac 上準備 Bash、`shasum` 和 Android SDK Platform-Tools 的 `fastboot`。製作映像另需 Python 3。
-2. 到 [M8 建置頁](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml)，開啟成功的 **HTC M8 UEFI V3.5.0-dev**，選擇提交 `08246d35`（[執行編號 53167150415](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53167150415)）的成品，在 Artifacts 下載並解壓縮。若成品已到期，維護者可在相同版本的分支使用 **Run workflow** 重新建置。請勿混用不同建置的檔案。
+2. 到 [M8 建置頁](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml)，開啟成功的 **HTC M8 UEFI V3.6.0-dev**，選擇提交 `d96cebf8`（[執行編號 53168443089](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53168443089)）的成品，在 Artifacts 下載並解壓縮。若成品已到期，維護者可在相同版本的分支使用 **Run workflow** 重新建置。請勿混用不同建置的檔案。
 3. 關機後插入測試卡。從 HTC 開機選單選擇 **FASTBOOT**，以 USB 連到 Mac。螢幕應顯示 **FASTBOOT USB**。只接一台測試機。
 4. 在終端機確認裝置。若第一行列出多台裝置，先拔掉其他裝置。
 
@@ -25,14 +25,14 @@ fastboot getvar modelid
 ## 2　先檢查 UEFI 交接
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V3.5.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.6.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh probe
 ```
 
 `m8.sh` 會校驗兩個韌體檔和三個腳本，確認機型，在 RAM 啟動載入器。USB 會重新列舉一次。腳本辨識到第二階段後，再檢查記憶體、顯示、卡片和 BCD，並傳送配對的 FD。使用電腦當下的 UTC 時間初始化時鐘。
 
-畫面顯示 `M8 V3.5 RT PROBE` 時，執行的是韌體內建程式。它會檢查記憶體表、退出開機服務、讀取時間、使用相同實體與虛擬位址呼叫 `SetVirtualAddressMap`，再次讀取時間並查詢一個不存在的變數。這一輪不執行卡上的 Windows 程式。
+畫面顯示 `M8 V3.6 RT PROBE` 時，執行的是韌體內建程式。它會檢查記憶體表、退出開機服務、讀取時間、使用相同實體與虛擬位址呼叫 `SetVirtualAddressMap`，再次讀取時間並查詢一個不存在的變數。這一輪不執行卡上的 Windows 程式。
 
 - 若出現 `PROBE PASS`，拍下畫面，手動重新啟動並回到 HTC **FASTBOOT USB**。在同一目錄執行下方的 Windows 測試。
 - 若出現 `PROBE STOP`，或停在某行 `ENTER`，先拍下完整畫面和數值，對照[故障說明](DEMO.md)。請勿重寫卡片。
@@ -45,15 +45,28 @@ bash m8.sh efi
 
 看到 USB 即將斷線的訊息後，請看[手機畫面判讀](DEMO.md)。此時不必重插 USB，也不要再執行 `fastboot stage`。
 
-### V3.5 重設前的變數與開機設定
+### V3.6 重設前的變數與開機設定
 
-V3.4 已能開啟 RAM 標記，但仍在退出開機服務前要求重設。V3.5 分開記錄變數查詢結果。從 V3.4 接續測試時，沿用原卡執行 `bash m8.sh lumia-view`。請一併提供終端機的 BCD 報告與手機全螢幕照片。
+V3.5 的實機仍要求冷重設。RM-1045 的 BCD 預設為 winload.efi，一次性順序卻指定 mobilestartup.efi。已經重現這個問題的使用者，請沿用原卡，在 FASTBOOT USB 執行 `bash m8.sh winload`，過程中放開音量鍵。
+
+需要 Python 3，並保留 ~/Downloads/M8-Lumia-v2 下的 M8-V2-SD.img 或原始 EFIESP.img.partial。這個模式必須能核對本機 BCD，若失敗，請保留終端機訊息。程式會比對管理員、一次性順序、預設項目、路徑與裝置欄位。它只把一次性清單中的識別碼位置交給手機。手機核對原始校驗碼、舊識別碼和 48 個磁區後，只在 RAM 將該項目指向原本的預設載入器。保留 BOOTARM 入口，不模擬按鍵，也不建立首次開機標記。
+
+| 畫面 | 判讀 |
+|---|---|
+| BCD VIEW VERIFIED 00000030 | 分割區與整張卡的讀取介面都通過 48 個磁區的比對。 |
+| RAM BCD SECTORS | 檢查後從區塊介面讀取 RAM 版 BCD 的磁區次數，可能重複。 |
+| P2 FIRST REL、P2 LAST REL | 相對於 MainOS 開頭的位置。FFFFFFFF 代表尚未讀取。前 64 次逐筆顯示，之後每 64 次更新。 |
+| MFT START HITS | 讀到 NTFS 主檔案表首磁區的次數。無法單靠此值確認核心啟動。 |
+
+若出現 BCD RAM PLAN 錯誤、BCD VIEW FAILED、重設要求或 EBS OK，請拍下全螢幕。需要單獨比較上鍵的影響時，另一次開機才用 `bash m8.sh lumia-auto`。此模式沿用原始 BCD 和 FAT 模擬標記。
+
+#### FAT 標記與變數對照
 
 只有確認原檔不存在、且模擬目錄通過讀回檢查後，才允許指定的完整標記路徑寫入 RAM。上限為 4096 位元組，實際容量取決於可用叢集。重啟後內容消失。RAM MARK OPEN 表示取得控制代碼，RAM MARK BYTES 表示寫入後的長度。若出現 RAM GROW FAIL，請記錄旁邊的狀態碼。退出前要求重設時，部分協定資訊會改為顯示先前六次變數查詢的名稱和廠商 GUID 前八碼。最後一次查詢顯示在 VAR GET MISSES 下方。
 
 VAR GET OK、VAR GET MISSES、VAR SIZE PROBES 分別統計成功、找不到和緩衝區太小的查詢。清單涵蓋這三種結果，最後顯示的名稱未必是失敗原因。SetupMode=1 和 SecureBoot=0 僅描述這套 RAM 韌體的狀態。手機的安全設定不變，也不產生 DeviceID。
 
-腳本會先用 Python 3 讀取 ~/Downloads/M8-Lumia-v2 下的 M8-V2-SD.img。若不存在，改讀 EFIESP.img.partial。星號標示 BCD 預設項目，無法據此確定實際執行的項目。找不到映像或 BCD 校驗不符時會略過報告，繼續測試。單獨查看報告可執行 `bash m8.sh bcd`。
+腳本會先用 Python 3 讀取 ~/Downloads/M8-Lumia-v2 下的 M8-V2-SD.img。若不存在，改讀 EFIESP.img.partial。星號標示 BCD 預設項目，無法據此確定實際執行的項目。只有 lumia-view 會在找不到映像或 BCD 校驗不符時略過報告，繼續測試。單獨查看報告可執行 `bash m8.sh bcd`。
 
 SPILL ABS LBA 表示沿用下一個磁區。RAM FAT CLUSTER 表示只在記憶體延伸目錄。FAT STEP 8 會在前 1024 個 FAT 磁區內尋找空閒叢集並核對副本。若失敗，請拍下完整畫面，保留原卡。FAT RAW READS 和 FAT FS READS 分別記錄外部區塊讀取與內部檔案查找命中模擬磁區的次數。若仍失敗，請拍下 FAT STEP、FAT REL LBA 和 SD ERROR。
 
@@ -94,7 +107,7 @@ SPILL ABS LBA 表示沿用下一個磁區。RAM FAT CLUSTER 表示只在記憶�
 | `MainOS.img` | 2,753,560,576 | `cf87529ecf9f9db106a5da9fc0a37ac645f00b2486e54a33bbc1455abde00de7` |
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V3.5.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.6.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh prepare
 ```

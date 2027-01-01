@@ -61,3 +61,29 @@ try: m.inventory(esp)
 except ValueError: pass
 else: raise AssertionError('cyclic FAT accepted')
 print('Synthetic BCD path, default and FAT loop tests passed')
+
+# Model the observed RM1045 manager, its one-time application and the OS loader.
+h=bytearray(4128)
+h[:4]=b'regf'
+def app360(guid,fields):
+    return key(guid,[key('Elements',[key(code,value=data) for code,data in fields])])
+manager=app360(m.MANAGER,[('23000003',m.WIN),('24000002',m.MOBILE.upper()+'\0')])
+mobile=app360(m.MOBILE,[('12000002',r'\Windows\System32\Boot\mobilestartup.efi')])
+device='\0'*8+'\x06\0'
+win=app360(m.WIN,[('12000002',r'\Windows\System32\Boot\winload.efi'),('11000001',device),('21000001',device)])
+pack(h,36,key('BCD',[key('Objects',[manager,mobile,win])]),20480)
+h.extend(bytes(24576-len(h)))
+orig=bytes(h)
+import zlib
+m.zlib=zlib
+try: m.plan(orig)
+except ValueError: pass
+else: raise AssertionError('wrong CRC accepted')
+m.zlib=MockCRC
+off=m.plan(h)
+assert off==h.index(m.MOBILE.upper().encode('utf-16le')) and orig==h
+h[off+2]=ord('9')
+try: m.plan(h)
+except ValueError: pass
+else: raise AssertionError('different bootsequence accepted')
+print('Synthetic bootsequence, offset, loader device, CRC rejection and unmodified input passed')
