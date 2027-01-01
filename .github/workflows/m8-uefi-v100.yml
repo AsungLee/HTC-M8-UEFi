@@ -1,4 +1,4 @@
-name: HTC M8 UEFI V3.4.0-dev
+name: HTC M8 UEFI V3.5.0-dev
 'on':
   workflow_dispatch: {}
   push:
@@ -238,7 +238,7 @@ jobs:
           EFI_GUID Guid = {0x35201062,0x7e8f,0x459e,{0x9d,0xca,0x32,0xc6,0x2c,0x08,0xfa,0x27}};
           volatile UINT16 *Fb = (volatile UINT16 *)(UINTN)M8_FB;
           for (I = 0; I < M8_WIDTH * M8_HEIGHT; ++I) Fb[I] = 0;
-          Paint (0, "M8 V3.4 RT PROBE", 0x340, 0xffff);
+          Paint (0, "M8 V3.5 RT PROBE", 0x350, 0xffff);
           Paint (1, "NO WINDOWS / ID MAP", 0, 0xffff);
           for (Try = 0; Try < 3; ++Try) {
             Bytes = sizeof (Storage);
@@ -281,7 +281,7 @@ jobs:
           BASE_NAME = M8Probe
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa27
           MODULE_TYPE = UEFI_APPLICATION
-          VERSION_STRING = 3.4.0
+          VERSION_STRING = 3.5.0
           ENTRY_POINT = UefiMain
         [Sources]
           Probe.c
@@ -382,15 +382,56 @@ jobs:
           for(I=0;I<24&&Name[I];I++)Var300[Id][I]=(Name[I]>=32&&Name[I]<127)?(CHAR8)Name[I]:'?';
           Var300[Id][I]=0;
         }
+        /* The experimental firmware has no enrolled PK and no image validation.
+         * Never synthesize donor identity, signatures, certificate stores or policy. */
+        STATIC CONST EFI_GUID Global350={0x8be4df61,0x93ca,0x11d2,{0xaa,0x0d,0,0xe0,0x98,0x03,0x2b,0x8c}};
+        STATIC CONST CHAR16 Names350[2][11]={L"SetupMode",L"SecureBoot"};
+        STATIC UINT32 Hits350,Miss350,Small350;
+        STATIC UINTN Index350(CHAR16 *Name,EFI_GUID *G){
+          UINTN I,J;
+          if(!CompareGuid(G,&Global350))return 2;
+          for(I=0;I<2;I++){
+            for(J=0;Names350[I][J]&&Name[J]==Names350[I][J];J++){}
+            if(!Names350[I][J]&&!Name[J])return I;
+          }
+          return 2;
+        }
         STATIC EFI_STATUS EFIAPI Read250(CHAR16 *Name,EFI_GUID *G,UINT32 *A,UINTN *N,VOID *Data){
+          UINTN Id;
           Signal250(2);
           if(!Name||!*Name||!G||!N)return EFI_INVALID_PARAMETER;
           Note300(0,Name,G);
-          return EFI_NOT_FOUND;
+          Id=Index350(Name,G);
+          if(Id==2){
+            if(!Gone&&!Virtual)Miss350++;
+            return EFI_NOT_FOUND;
+          }
+          if(*N&&!Data)return EFI_INVALID_PARAMETER;
+          if(A)*A=EFI_VARIABLE_BOOTSERVICE_ACCESS|EFI_VARIABLE_RUNTIME_ACCESS;
+          if(*N<1){
+            *N=1;
+            if(!Gone&&!Virtual)Small350++;
+            return EFI_BUFFER_TOO_SMALL;
+          }
+          *N=1;*(UINT8 *)Data=(UINT8)(Id==0);
+          if(!Gone&&!Virtual)Hits350++;
+          return EFI_SUCCESS;
         }
         STATIC EFI_STATUS EFIAPI Next250(UINTN *N,CHAR16 *Name,EFI_GUID *G){
+          UINTN I=0,J,Need;
           Signal250(2);
-          return (!N||!Name||!G)?EFI_INVALID_PARAMETER:EFI_NOT_FOUND;
+          if(!N||!Name||!G||*N<sizeof(CHAR16))return EFI_INVALID_PARAMETER;
+          if(Name[0]){
+            for(J=0;J<*N/sizeof(CHAR16)&&Name[J];J++){}
+            if(J==*N/sizeof(CHAR16))return EFI_INVALID_PARAMETER;
+            I=Index350(Name,G);
+            if(I==2)return EFI_INVALID_PARAMETER;
+            if(++I==2)return EFI_NOT_FOUND;
+          }
+          Need=(I==0?10U:11U)*sizeof(CHAR16);
+          if(*N<Need){*N=Need;return EFI_BUFFER_TOO_SMALL;}
+          *N=Need;CopyMem(Name,Names350[I],Need);CopyMem(G,&Global350,sizeof(*G));
+          return EFI_SUCCESS;
         }
         STATIC EFI_STATUS EFIAPI Set250(CHAR16 *Name,EFI_GUID *G,UINT32 A,UINTN N,VOID *Data){
           Signal250(2);Note300(1,Name,G);return EFI_UNSUPPORTED;
@@ -450,7 +491,9 @@ jobs:
                 UINTN Slot=(Next340+6-Rows340+J)%6;
                 ResetLine280(868+54*J,History340[Slot],Guid340[Slot]);
               }
-              ResetLine280(1246,"VAR GET MISSES",Count300[0]);
+              ResetLine280(1246,"VAR GET MISSES",Miss350);
+              ResetLine280(814,"VAR GET OK",Hits350);
+              ResetLine280(1678,"VAR SIZE PROBES",Small350);
               ResetLine280(1300,Count300[0]?Var300[0]:"NO GET",Vendor300[0]);
               ResetLine280(1570,"VAR SET UNSUPPORTED",Count300[1]);
               ResetLine280(1624,Count300[1]?Var300[1]:"NO SET",Vendor300[1]);
@@ -480,7 +523,7 @@ jobs:
           R->GetVariable=Read250;R->GetNextVariableName=Next250;R->SetVariable=Set250;R->QueryVariableInfo=Info250;
           R->GetNextHighMonotonicCount=High270;R->ResetSystem=Reset270;
           R->UpdateCapsule=Update270;R->QueryCapsuleCapabilities=Query270;
-          St->FirmwareVendor=Vendor270;St->FirmwareRevision=0x00030400U;
+          St->FirmwareVendor=Vendor270;St->FirmwareRevision=0x00030500U;
           St->Hdr.CRC32=0;
           S=gBS->CalculateCrc32(St,St->Hdr.HeaderSize,&Crc);
           if(EFI_ERROR(S))goto Restore;
@@ -502,7 +545,7 @@ jobs:
           BASE_NAME = M8Clock
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa25
           MODULE_TYPE = DXE_RUNTIME_DRIVER
-          VERSION_STRING = 3.4.0
+          VERSION_STRING = 3.5.0
           ENTRY_POINT = M8ClockEntry
         [Sources]
           Clock.c
@@ -967,7 +1010,7 @@ jobs:
               Draw151(5,"GOP FB BASE",(UINT32)mMode.FrameBufferBase);
               Draw151(8,"MAINOS SECTORS",Reads200);
             }
-            Draw151(0,Result==EFI_SUCCESS?"V3.4 EBS OK":"EBS FAILED",Result);
+            Draw151(0,Result==EFI_SUCCESS?"V3.5 EBS OK":"EBS FAILED",Result);
             return Result;
           }
         }
@@ -1784,8 +1827,8 @@ jobs:
           UINTN I,N=4,Z=0;
           CHAR16 *Exit=NULL;
           UINT32 Sig=0;
-          Line("HTC M8 V3.4.0",M[0]);
-          if(M[0]!=0x4d385540||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
+          Line("HTC M8 V3.5.0",M[0]);
+          if(M[0]!=0x4d385550||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
           if(!M[6]||M[6]>=M[7]||M[9]>M[7]-M[6]||M[5]>M[9]||M[10]>0x1ff000)return EFI_VOLUME_CORRUPTED;
           for(I=0;I<(M[10]?3U:2U);I++){
             UINT32 Sum=~0U;UINTN J,K;
@@ -1866,7 +1909,7 @@ jobs:
           Band(6,0x07ff);Opens=Miss=BcdReads=0;Base13=(UINTN)L->ImageBase;Size13=(UINTN)L->ImageSize;LastPath[0]=0;Missing=Miss=0;Row=760;Hook8();
           for(I=740*1080;I<1920*1080;I++)mFb[I]=0;
           Reads14=0;Keys14=0;Active15=TRUE;
-          Field15(0,M[15]==12?"V3.4 FAT VIEW":M[15]==6?"V3.4 UP RESUME":M[15]==4?"V3.4 UP TEST":M[14]==2?"V3.4 WIN EFI":M[14]?"V3.4 BOOTMGFW":"V3.4 BOOTARM",Base13,TRUE);
+          Field15(0,M[15]==12?"V3.5 FAT VIEW":M[15]==6?"V3.5 UP RESUME":M[15]==4?"V3.5 UP TEST":M[14]==2?"V3.5 WIN EFI":M[14]?"V3.5 BOOTMGFW":"V3.5 BOOTARM",Base13,TRUE);
           Field15(4,"SD LIVE",Live14,TRUE);Field15(5,"SD LIVE READS",0,TRUE);
           Field15(6,"BLOCK SECTORS",0,TRUE);Field15(7,"LAST ABS LBA",0,TRUE);
           Field15(8,"SD ERROR",Error14,TRUE);Field15(9,"BCD FILE READS",0,TRUE);
@@ -1950,7 +1993,7 @@ jobs:
           BASE_NAME = M8Gop
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa03
           MODULE_TYPE = DXE_DRIVER
-          VERSION_STRING = 3.4.0
+          VERSION_STRING = 3.5.0
           ENTRY_POINT = M8GopEntry
         [Sources]
           Gop.c
@@ -2159,7 +2202,7 @@ jobs:
         [Defines]
           PLATFORM_NAME = HTC_M8_UEFI
           PLATFORM_GUID = 35201062-7e8f-459e-9dca-32c62c08fa04
-          PLATFORM_VERSION = 3.4.0
+          PLATFORM_VERSION = 3.5.0
           DSC_SPECIFICATION = 0x00010005
           OUTPUT_DIRECTORY = Build/M8
           SUPPORTED_ARCHITECTURES = ARM
@@ -3944,7 +3987,7 @@ jobs:
       shell: bash
       run: |
         cat > m8_handoff.c <<'M8_SOURCE_EOF'
-        /* HTC M8 V3.4.0-dev: only a RAM handoff; nothing is written to storage. */
+        /* HTC M8 V3.5.0-dev: only a RAM handoff; nothing is written to storage. */
         #define M8_RAM_START 0x14000000U
         #define M8_RAM_END   0x18000000U
         #define M8_FD_BYTES  0x00200000U
@@ -4227,7 +4270,7 @@ jobs:
             bio_close(sddev);
             if(err){fastboot_fail(err);return 0;}
             meta[12]=m8_sd_base;m8_print_register("SDHC handoff",meta[12]);
-            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385540;
+            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385550;
             arch_clean_invalidate_cache_range(0x14200000,0xf00000);
             m8_print_register("BOOTMGFW CRC32",meta[11]);
             if(meta[10])fastboot_info(meta[10]==len&&!memcmp(dst,(void *)0x14f00000,len)?"EFI files identical":"EFI files differ");
@@ -4251,7 +4294,7 @@ jobs:
         static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
         {
             struct fbcon_config *fb = fbcon_display();
-            fastboot_info("HTC M8 UEFI V3.4.0-dev / RAM-only");
+            fastboot_info("HTC M8 UEFI V3.5.0-dev / RAM-only");
             fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
             fastboot_info("DXE RAM: 0x14000000..0x33ffffff");
             fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
@@ -4299,7 +4342,7 @@ jobs:
                 start > 0xffffffffU - sz ||
                 (start < M8_RAM_END && start + sz > M8_RAM_START) ||
                 !m8_identity_range(start, start + sz)) {
-                fastboot_fail("Stage the exact V3.4.0-dev FD first"); return;
+                fastboot_fail("Stage the exact V3.5.0-dev FD first"); return;
             }
             if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
                 memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
@@ -4386,10 +4429,10 @@ jobs:
         assert marker in s
         s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-probe",cmd_m8probe},{"oem m8-view",cmd_m8view},{"oem m8-next",cmd_m8next},{"oem m8-up",cmd_m8up},{"oem m8-resume",cmd_m8resume},{"oem m8-efi",cmd_m8efi},{"oem m8-blt", cmd_m8blt},{"oem m8-ms", cmd_m8_ms},{"oem m8-start", cmd_oem_m8_start},',1)
         s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
-        s=s.replace('Version: V0.2.2','Version: V3.4.0-dev')
+        s=s.replace('Version: V0.2.2','Version: V3.5.0-dev')
         p.write_text(s)
         M8PY
-    - name: Compile LK2nd V3.4.0-dev
+    - name: Compile LK2nd V3.5.0-dev
       shell: bash
       run: |
         cd lk2nd
@@ -4732,6 +4775,136 @@ jobs:
           reports={str(k):scan(k,fn) for k in sys.argv[1:]}
           with open('M8-audit.json','x') as o:json.dump(reports,o,indent=2)
         SRC170
+        cat > output/bcd350.py <<'BCD350'
+        """Read-only RM1045 boot inventory. Operates on local image files only."""
+        from pathlib import Path
+        import struct, zlib
+        from prepare200 import convert, P, Q
+
+        def u16(b,o):
+            return struct.unpack_from('<H',b,o)[0]
+        def u32(b,o):
+            return struct.unpack_from('<I',b,o)[0]
+        def require(ok,msg):
+            if not ok:
+                raise ValueError(msg)
+
+        def inventory(esp):
+            require(len(esp)==(Q-P)*512 and esp[510:512]==b'\x55\xaa' and u16(esp,11)==512 and esp[13]==1 and u16(esp,14)==32 and esp[16]==2 and u32(esp,36)==608,'unexpected ESP')
+            def chain(c,limit):
+                seen=set()
+                while c<0xffffff8:
+                    require(2<=c<len(esp)//512-1248+2 and c not in seen and len(seen)<limit,'invalid FAT chain')
+                    seen.add(c)
+                    off=(1248+c-2)*512
+                    yield esp[off:off+512]
+                    c=u32(esp,32*512+4*c)&0xfffffff
+            def find(c,short):
+                for sector in chain(c,1024):
+                    for i in range(0,512,32):
+                        e=sector[i:i+32]
+                        if not e[0]:
+                            raise ValueError('entry missing')
+                        if e[0]!=229 and not e[11]&8 and e[:11].upper()==short:
+                            return ((u16(e,20)&4095)<<16)|u16(e,26),u32(e,28)
+                raise ValueError('entry missing')
+            def read(c,n):
+                require(0<n<=4194304,'file size')
+                b=b''.join(chain(c,(n+511)//512))
+                require(len(b)>=n,'short chain')
+                return b[:n]
+            # Only accept the known BCD, irrespective of the Microsoft short alias.
+            candidates=[]
+            for sector in chain(find(u32(esp,44),b'EFI        ')[0],1024):
+                for i in range(0,512,32):
+                    e=sector[i:i+32]
+                    if not e[0]: break
+                    if e[11]&16 and e[:5].upper()==b'MICRO':
+                        candidates.append(((u16(e,20)&4095)<<16)|u16(e,26))
+                else: continue
+                break
+            for c in candidates:
+                try:
+                    b=read(*find(find(c,b'BOOT       ')[0],b'BCD        '))
+                except ValueError:
+                    continue
+                if len(b)==24576 and zlib.crc32(b)==0x0b16892f:
+                    return b
+            raise ValueError('expected RM1045 BCD not found')
+
+        def parse(b):
+            require(b[:4]==b'regf' and u32(b,4)==u32(b,8) and u32(b,40)+4096<=len(b),'invalid hive')
+            def cell(ref):
+                p=ref+4096
+                n=-struct.unpack_from('<i',b,p)[0]
+                require(n>=8 and n%8==0 and p+n<=len(b),'bad cell')
+                return b[p+4:p+n]
+            def children(r,depth=0):
+                require(depth<5,'index depth')
+                x=cell(r)
+                tag=x[:2]
+                require(tag in (b'li',b'lf',b'lh',b'ri'),'unknown index')
+                for i in range(u16(x,2)):
+                    ptr=u32(x,4+i*(8 if tag in (b'lf',b'lh') else 4))
+                    if tag==b'ri': yield from children(ptr,depth+1)
+                    else: yield ptr
+            values={}
+            seen=set()
+            def walk(r,path):
+                require(r not in seen and len(path)<12,'hive loop')
+                seen.add(r)
+                k=cell(r)
+                require(k[:2]==b'nk','bad key')
+                key=k[76:76+u16(k,72)].decode('latin1' if u16(k,2)&32 else 'utf-16le').lower()
+                path=path+[key]
+                if len(path)>=4 and path[-2]=='elements' and path[-4]=='objects' and u32(k,36):
+                    lst=cell(u32(k,40))
+                    for i in range(u32(k,36)):
+                        v=cell(u32(lst,4*i))
+                        require(v[:2]==b'vk','bad value')
+                        if v[20:20+u16(v,2)].decode('latin1' if u16(v,16)&1 else 'utf-16le').lower()!='element':continue
+                        n=u32(v,4)
+                        raw=v[8:8+(n&0x7fffffff)] if n>>31 else cell(u32(v,8))[:n] if n else b''
+                        values.setdefault(path[-3],{})[path[-1]]=raw
+                if u32(k,20):
+                    for child in children(u32(k,28)):
+                        walk(child,path)
+            walk(u32(b,36),[])
+            return values
+
+        def report(values):
+            def string(raw):
+                return ''.join(c if 32<=ord(c)<127 else '?' for c in raw.decode('utf-16le','replace').strip('\0').replace('\0',', '))[:240]
+            mgr=values.get('{9dea862c-5cdd-4e70-acc1-f32b344d4795}',{})
+            default=string(mgr.get('23000003',b'')).lower()
+            print('BCD 0B16892F | default',default or '(not set)')
+            for key,label in [('24000002','bootsequence'),('24000001','displayorder')]:
+                if key in mgr: print(label,string(mgr[key]))
+            for obj,e in sorted(values.items()):
+                if '12000002' in e or obj==default or '21000001' in e:
+                    print('*' if obj==default else '-',obj,string(e.get('12000002',b'')) or '(implicit path)',
+                          'device',e.get('11000001',b'')[16:20].hex() or '-', 'osdevice',e.get('21000001',b'')[16:20].hex() or '-')
+            print('BCD configuration only. Runtime selection is not confirmed.')
+
+        def main():
+            folder=Path.home()/'Downloads'/'M8-Lumia-v2'
+            src=folder/'M8-V2-SD.img'
+            alt=folder/'EFIESP.img.partial'
+            if src.is_file():
+                with src.open('rb') as f:
+                    f.seek(P*512)
+                    esp=f.read((Q-P)*512)
+            elif alt.is_file() and alt.stat().st_size==33554432:
+                esp=convert(alt.read_bytes())
+            else:
+                raise ValueError('no local RM1045 image in ~/Downloads/M8-Lumia-v2')
+            report(parse(inventory(esp)))
+        if __name__=='__main__':
+            try: main()
+            except (OSError,ValueError,struct.error,IndexError) as exc:
+                print('BCD report unavailable:',exc)
+                raise SystemExit(1)
+        BCD350
         cat > output/prepare200.py <<'SRC170'
         """RM1045 offline test disk. No device access."""
         from pathlib import Path
@@ -4801,7 +4974,7 @@ jobs:
             build(Path.home()/'Downloads'/'M8-Lumia-v2')
         SRC170
         cat > output/README.txt <<'M8EOF'
-        HTC One M8 UEFI • V3.4.0-dev
+        HTC One M8 UEFI • V3.5.0-dev
         Experimental / ARM32 / m8_ul 0P6B11000
         Hardware validation pending. Full Windows boot has not been demonstrated.
 
@@ -4815,6 +4988,7 @@ jobs:
           bash m8.sh lumia-up    optional one Up key on first idle key read, RGB565
           bash m8.sh lumia       EFI/BOOT/BOOTARM.EFI with RGB565
           bash m8.sh lumia-blt   EFI/BOOT/BOOTARM.EFI with BLT only
+          bash m8.sh bcd         offline BCD report only, no phone required
           bash m8.sh prepare     offline local disk image, no physical disk write
         For an already prepared card, skip prepare. Do not flash either firmware file.
         The legacy ms mode expects EFI/Microsoft/Boot/bootmgfw.efi, absent on this donor.
@@ -4839,7 +5013,7 @@ jobs:
         The latest query follows VAR GET MISSES. No variable contents are displayed.
         The Boot folder must exist. Directory overflow uses a following sector or
         a free cluster linked in the read-only RAM view only. On FAT VIEW INIT failure photograph FAT STEP and FAT REL LBA.
-        V3.4 checks SDCC2 before reading uncached directory sectors.
+        V3.5 checks SDCC2 before reading uncached directory sectors.
         FAT RAW READS counts overlay hits outside the internal FAT lookup.
         FAT FS READS counts internal lookup hits. Neither proves use of the file.
         On a reset request before virtual mode, red rows show caller VA, data length, phase,
@@ -4848,7 +5022,12 @@ jobs:
         read-only policy. 8000000E means missing, 80000008 means write protected.
         For RM1045 try lumia first. If reset repeats, compare lumia-up on another boot.
         Before reset, GUID A-D form the last failed protocol GUID in canonical hex order.
-        Before exit, variable counts precede the last name and vendor GUID prefix.
+        Before exit, VAR GET OK counts successful reads. VAR GET MISSES counts
+        missing variables. VAR SIZE PROBES counts short buffers. The list includes
+        queries of all three kinds. SetupMode=1 and SecureBoot=0 describe only this
+        RAM firmware. No hardware security settings are changed.
+        lumia-view also reports the BCD from the local M8-V2-SD.img or original
+        EFIESP.img.partial. It never opens a raw disk. The report is optional.
         A failed lookup can be optional. No variable values or reset data are printed.
         No PMIC reset is implemented. Restart manually after a diagnostic stop.
         RT BAD MASK is computed from the last matching boot memory map. Zero means all
@@ -4875,6 +5054,7 @@ jobs:
         set -eu
         cd "$(dirname "$0")"
         case "${1:-}" in
+         bcd) shasum -a 256 -c SHA256SUMS.txt && exec python3 bcd350.py ;;
          prepare) exec python3 prepare200.py ;;
          probe) mode=m8-probe ;;
          resume) mode=m8-resume ;;
@@ -4886,9 +5066,12 @@ jobs:
          lumia) mode=m8-start ;;
          ms) mode=m8-ms ;;
          arm) mode=m8-start ;;
-         *) echo "Trusted SD only. Use bash m8.sh probe, efi, resume, lumia, lumia-view, lumia-next, lumia-up, lumia-blt, arm, ms or prepare"; exit 2 ;;
+         *) echo "Trusted SD only. Use bash m8.sh probe, efi, resume, lumia, lumia-view, lumia-next, lumia-up, lumia-blt, arm, ms, bcd or prepare"; exit 2 ;;
         esac
         shasum -a 256 -c SHA256SUMS.txt
+        if [ "$1" = lumia-view ]; then
+          python3 bcd350.py || echo "BCD report skipped. Continuing the hardware test."
+        fi
         one_device() {
           local list
           list=$(fastboot devices) || return 1
@@ -4914,7 +5097,7 @@ jobs:
         fb oem display-auto-refresh
         info=$(fb oem m8-info 2>&1) || { echo "$info"; exit 1; }
         echo "$info"
-        for flag in "V3.4.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
+        for flag in "V3.5.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
           echo "$info" | grep -Fq "$flag" || exit 1
         done
         sd=$(fb oem m8-sd 2>&1) || { echo "$sd"; exit 1; }
@@ -4925,7 +5108,7 @@ jobs:
         fb stage M8_UEFI.fd
         fb oem "$mode" CONFIRM "$(date -u +%s)"
         RUN160
-        (cd output && sha256sum lk2nd.img M8_UEFI.fd m8.sh prepare200.py > SHA256SUMS.txt)
+        (cd output && sha256sum lk2nd.img M8_UEFI.fd m8.sh prepare200.py bcd350.py > SHA256SUMS.txt)
     - name: Check the packaged pair and test the launcher without a device
       shell: bash
       run: |
@@ -4951,7 +5134,7 @@ jobs:
           "-s M8 getvar modelid") if [ "$SCENARIO" = wrong ]; then echo "modelid: OTHER"; else echo "(bootloader) modelid: 0P6B11000"; fi ;;
           "-s M8 boot lk2nd.img") touch "$TEST_ROOT/booted" ;;
           "-s NEW getvar product") echo "product: LK2ND_MSM8974" ;;
-          "-s NEW oem m8-info") echo "V3.4.0-dev RAM arena: PASS Framebuffer: PASS Auto refresh: PASS" ;;
+          "-s NEW oem m8-info") echo "V3.5.0-dev RAM arena: PASS Framebuffer: PASS Auto refresh: PASS" ;;
           "-s NEW oem m8-sd") if [ "$SCENARIO" != card ]; then echo "RM1045 layout OK"; fi ;;
           "-s NEW oem display-auto-refresh"|"-s NEW stage M8_UEFI.fd"|"-s NEW oem m8-"*) exit 0 ;;
           *) exit 44 ;;
@@ -4972,9 +5155,9 @@ jobs:
                     assert not r.returncode and 'oem m8-'+cmd+' CONFIRM' in log, (mode,r.returncode,r.stdout,log)
                 print(mode,case or 'normal','OK')
         TEST
-    - name: Upload V3.4.0-dev native prototype
+    - name: Upload V3.5.0-dev native prototype
       uses: actions/upload-artifact@v4
       with:
-        name: HTC-M8-UEFI-V3.4.0-dev
+        name: HTC-M8-UEFI-V3.5.0-dev
         path: output/
         if-no-files-found: error
