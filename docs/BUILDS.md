@@ -29,6 +29,7 @@ git -C M8-history worktree add --detach ../M8-v250 76b9bdee48ad2fc5bca9caa1535a8
 
 | 版本 | 提交 | 執行編號 | 結果 | 原始 ZIP 的 SHA-256 |
 |---|---|---:|---|---|
+| V3.0.0-dev | [cc00ee97](https://github.com/AsungLee/HTC-M8-UEFi/commit/cc00ee97ac08ff005546e4e392c69999f36f65ba) | 53152444867 | 完成 | <details><summary>核對</summary><code>bf0628e89a97e9a642ad66f7e9f173e9e9c1642060e97adc8076a29e5a4b7e2b</code></details> |
 | V2.9.0-dev | [7f47d848](https://github.com/AsungLee/HTC-M8-UEFi/commit/7f47d84895c9e90c171585ea02c468ee534e966e) | 53150756007 | 完成 | <details><summary>核對</summary><code>07d321409eca63f711d62253887c31ac573fe0d8ff98a048bf4f26b9a3d4e5a4</code></details> |
 | V2.8.0-dev | [d78bf2fb](https://github.com/AsungLee/HTC-M8-UEFi/commit/d78bf2fbd4d0aa204ea23e601408cd2bb2899362) | 53150084264 | 完成 | <details><summary>核對</summary><code>afcdab7ee6c6db91fee220035032d6e994226f151b83ec3503cb8d5359af2377</code></details> |
 | V2.7.0-dev | [07940751](https://github.com/AsungLee/HTC-M8-UEFi/commit/07940751ef668e160925596b73f080e11bf3ed70) | 53148782937 | 完成 | <details><summary>核對</summary><code>a7ecd0da6a26889371dc5aecc2b48f3af536fb39b3136bb67fc0a57d4ed631e3</code></details> |

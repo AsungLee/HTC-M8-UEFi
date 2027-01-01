@@ -86,8 +86,11 @@ int main(void){
  assert(!Matches290(L"\\Windows\\System32\\boot\\FirstBootPostFlash.DoneX"));
  assert(!Matches290(L"\\Windows\\System32\\boot\\FirstBootPostFlash$Done"));
  Found=-14;
+ M[14]=1;
  assert(OpenFImpl(&obj,&out,alias,create,0)==-8);
- M[14]=2;
+ M[14]=0;M[15]=1;assert(OpenFImpl(&obj,&out,alias,create,0)==-8);
+ M[15]=4;assert(!OpenFImpl(&obj,&out,alias,create,0));assert(!out->Delete(out));
+ M[15]=0;Checked290=0;
  Found=0;
  assert(OpenFImpl(&obj,&out,alias,create,0)==-8 && !Present290);
  Found=-7;
@@ -106,7 +109,7 @@ int main(void){
  out->Close(out);
  assert(OpenFImpl(&obj,&out,alias,3,0)==0);
  assert(!out->Delete(out) && !Present290 && !Bytes290);
- Checked290=0;M[15]=2;
+ M[14]=2;Checked290=0;M[15]=2;
  assert(!OpenFImpl(&obj,&out,alias,1,0) && Present290 && !Bytes290);
  out->Close(out);
  assert(!Handles290);

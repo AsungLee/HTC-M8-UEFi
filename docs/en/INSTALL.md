@@ -10,7 +10,7 @@ This procedure runs experimental firmware in RAM. If you already have a working 
 ## 1. Check the phone and the test package
 
 1. On the Mac, have Bash, `shasum`, and `fastboot` from Android SDK Platform-Tools ready. Creating a card image also requires Python 3.
-2. Open the [M8 build workflow](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml). Choose the successful **HTC M8 UEFI V2.9.0-dev** [run 53150756007](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53150756007) for commit `7f47d848`. Download the ZIP under **Artifacts** and extract it into Downloads. If the artifact expires, a maintainer can use **Run workflow** on a branch at that revision. Keep all files from the same build together.
+2. Open the [M8 build workflow](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml). Choose the successful **HTC M8 UEFI V3.0.0-dev** [run 53152444867](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53152444867) for commit `cc00ee97`. Download the ZIP under **Artifacts** and extract it into Downloads. If the artifact expires, a maintainer can use **Run workflow** on a branch at that revision. Keep all files from the same build together.
 3. With the phone powered off, insert the card. Select **FASTBOOT** from the HTC boot menu and connect the phone to the Mac by USB. Check that the phone displays **FASTBOOT USB**.
 4. Run `fastboot devices` first. If it lists multiple devices, disconnect the others before checking the product and model.
 
@@ -25,14 +25,14 @@ Only the Android M8 with `product` set to `m8_ul` and `modelid` set to `0P6B1100
 ## 2. Check the UEFI handoff
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V2.9.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.0.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh probe
 ```
 
 The launcher verifies both firmware files and both scripts, checks the phone model, and starts the loader in RAM. The USB device disconnects and reconnects once. After the script recognizes the second stage, it checks memory, the display, the card, and the BCD store. It then sends the matching FD and passes the Mac’s current UTC time to initialize the clock.
 
-When `M8 V2.9 RT PROBE` appears, the firmware is running its built-in control app. It checks the memory map, exits boot services, reads the clock, calls `SetVirtualAddressMap` with matching virtual and physical addresses, reads the clock again, and queries a missing variable. This run does not launch Windows.
+When `M8 V3.0 RT PROBE` appears, the firmware is running its built-in control app. It checks the memory map, exits boot services, reads the clock, calls `SetVirtualAddressMap` with matching virtual and physical addresses, reads the clock again, and queries a missing variable. This run does not launch Windows.
 
 - At `PROBE PASS`, photograph the screen and restart manually in HTC **FASTBOOT USB**. Run the Windows test below in the same directory.
 - At `PROBE STOP` or an `ENTER` line that stays on screen, photograph the full display and check the [troubleshooting guide](DEMO.md). Keep the card unchanged.
@@ -44,6 +44,14 @@ bash m8.sh efi
 The `efi` mode loads `\Windows\Boot\EFI\BOOTMGFW.EFI` from the ESP. UEFI uses `LoadImage` and `StartImage` with the actual device and file paths. If the file is missing or fails validation, startup stops. The loader never switches to the other EFI application automatically.
 
 When the terminal says USB will disconnect, use the [on-screen guide](DEMO.md) to follow the handoff. Leave the cable in place and do not run `fastboot stage` again.
+
+### V3.0 reset comparison
+
+If you reproduced the reset on V2.9, run `bash m8.sh lumia` first. BOOTARM now supports the RAM marker described below. If RESET BEFORE EXIT appears, photograph the entire screen, return manually to FASTBOOT USB and run `bash m8.sh lumia-up`. On the first read only, the firmware supplies one Up key if no key is held or pending. This may change a menu selection. Leave volume keys untouched in both runs.
+
+* RESET CALLER VA is the return address of the reset call. RESET DATA BYTES is the length supplied. Restart manually after the diagnostic halt.
+* Read GUID A through D in order under LAST LOCATE, HANDLE or OPEN FAIL. A successful query does not clear the last failure.
+* On a pre-exit reset, VAR GET MISSES and VAR SET UNSUPPORTED each precede the last variable name (up to 24 characters) and vendor GUID prefix. An optional lookup can fail without causing the reset.
 
 ### First boot marker experiment
 
@@ -74,7 +82,7 @@ Place both images in `~/Downloads/M8-Lumia-v2/` with the exact filenames below. 
 | `MainOS.img` | 2,753,560,576 | `cf87529ecf9f9db106a5da9fc0a37ac645f00b2486e54a33bbc1455abde00de7` |
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V2.9.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.0.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh prepare
 ```

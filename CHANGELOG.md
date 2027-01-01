@@ -8,7 +8,8 @@
 
 | 版本 | 功能 | 問題、處理與驗證 | 介面與觀察點 |
 |---|---|---|---|
-| [V2.9.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/7f47d84895c9e90c171585ea02c468ee534e966e) | 新增首次開機標記的 4 KiB RAM 暫存及空檔案對照模式。 | 修正長路徑中段被計數器覆蓋的問題。重啟後內容消失。尚待實機驗證。 | 選單不變，新增 RAM MARK 提示和 resume 指令。 |
+| [V3.0.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/cc00ee97ac08ff005546e4e392c69999f36f65ba) | BOOTARM 加入 RAM 標記和可選的單次上鍵測試。 | 修正 lumia 未啟用標記的問題，實體卡維持唯讀。WIN EFI 實測已建立標記，仍在退出前要求冷重設。 | 保留原選單，新增重設返回位址、協定 GUID 和變數查詢紀錄。 |
+| [V2.9.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/7f47d84895c9e90c171585ea02c468ee534e966e) | 新增首次開機標記的 4 KiB RAM 暫存及空檔案對照模式。 | 修正長路徑中段被計數器覆蓋的問題。BOOTARM 開檔回傳 80000008，WIN EFI 模擬空標記後仍要求重設。 | 選單不變，新增 RAM MARK 提示和 resume 指令。 |
 | [V2.8.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/d78bf2fbd4d0aa204ea23e601408cd2bb2899362) | 讀寫開檔先查找目標。暫時取得的唯讀控制代碼立即關閉。 | 區分找不到檔案與寫入保護。保留儲存裝置唯讀及手動重啟。實機顯示 CREATE LOOKUP 8000000E、開檔 80000008 和退出前冷重設。 | 新增 RW LOOKUP、CREATE LOOKUP、重設時機、類型與狀態。 |
 | [V2.7.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/07940751ef668e160925596b73f080e11bf3ed70) | 將四個服務入口移到 Runtime 記憶體，移除三個暫時的 DXE 函式替換，提供韌體廠商欄位及獨立交接測試。 | 兩條 Windows 路徑共用這些服務。高位單調計數與韌體膠囊服務仍不支援，重設請求會停機等候手動重啟。主機測試通過。WIN EFI 實機出現紅色重設標記，最後開檔狀態為 80000008，原因尚待確認。 | 選單不變。新增 `probe`、`RT BAD MASK` 及 `V2.7 EBS OK`。 |
 | [V2.6.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/79af35c2997a746ecd5cef4ce0f6afe95d43d5ef) | 新增 `efi` 入口。以機型和 MID 取代固定序號，隨包附上修改後的啟動程式原始碼。 | 主機拒絕 CRC 不符的 EFI。新增測試曾在舊建置環境失敗，改用明確的 ASCII 範圍後，三種模式與三種攔截測試全部通過。實機回報兩個入口都停在 `EBS RETURN OK`，沒有新的畫面。 | 原選單不變。新模式顯示 V2.6 WIN EFI，舊路徑仍可用。 |
