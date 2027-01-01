@@ -22,6 +22,12 @@ After the card passes preflight, `bash m8.sh probe` starts M8Probe from the firm
 
 If the last line says `ENTER`, capture it and the preceding values. The last display update alone cannot identify where execution stopped. Restart manually.
 
+### V3.1 empty marker comparison
+
+V3.0 UP TEST delivered Up and created the RAM marker, then requested a cold reset before exit. Compare two empty markers with the same BOOTARM and one Up. Run `bash m8.sh lumia-next` first, then return to FASTBOOT USB and run `bash m8.sh lumia-view` separately. The latter overlays a FAT directory sector in RAM. Neither mode restores first-boot progress.
+
+Photograph any FAT VIEW INIT error. Keep the card intact. This test requires an existing Boot directory, no name collision and four slots at the directory end in one sector. FAT VIEW READS counts reads of the overlaid sector during launch. It cannot establish that the loader used the marker.
+
 ### V3.0 reset comparison
 
 WIN EFI created the RAM marker and the last open succeeded. The loader requested a pre-exit cold reset with return address 15506C3A and no payload. The last variable miss was DeviceID. GPT P2 IO was zero. These observations do not establish the reset cause.
@@ -72,14 +78,14 @@ At this point the loader has selected a file and is ready to transfer control. W
 
 | Field | What it tells you |
 |---|---|
-| `V3.0 WIN EFI` | UEFI loaded the new image, checked its device path, and is ready to start it. |
-| `V3.0 BOOTARM` | The loader selected the original path. BLT-only mode uses the same label. |
+| `V3.1 WIN EFI` | UEFI loaded the new image, checked its device path, and is ready to start it. |
+| `V3.1 BOOTARM` | The loader selected the original path. BLT-only mode uses the same label. |
 | `SD ERROR` | Zero means the loader has recorded no card read errors so far. For a nonzero value, photograph the error code and `LAST ABS LBA`. |
 | `BCD FILE READS` and `BCD SECTORS` | The boot application can read sectors directly. The file counter can stay at zero even after reads from the BCD sectors. |
 | `MAINOS SECTORS` | This counts sectors read from the second partition, including repeated reads. A nonzero value confirms access to MainOS. Kernel execution still needs separate evidence. |
 | `RW LOOKUP` or `CREATE LOOKUP` | Latest lookup on a write or create request. Zero means found and 8000000E means missing. A new memory map can overwrite this row. Writes remain blocked. |
 | `RESET BEFORE EXIT` or `RESET AFTER EXIT` | A reset request arrived before or after the exit event. The value is the type. The next row is the caller-supplied status, which may be zero. Photograph the screen and restart manually. |
-| `V3.0 EBS OK` | Previously `EBS RETURN OK`. Boot services exited. Firmware diagnostics may stop updating here. |
+| `V3.1 EBS OK` | Previously `EBS RETURN OK`. Boot services exited. Firmware diagnostics may stop updating here. |
 | `RT BAD MASK` | Zero means the 14 service entry points and four data pointers passed the runtime range check. `FFFFFFFF` means no matching map. Record any other values. |
 
 ### 3. Check the two rows of small color markers
@@ -109,7 +115,7 @@ One M8 showed `MAINOS SECTORS 0000A1C0`, `SD ERROR 00000000`, and `EBS RETURN OK
 | `Windows Boot EFI directory missing`, wrong file size, or CRC mismatch | The new path cannot use that file. Verify the source, then try the original path with `lumia` for comparison. |
 | `0xc0000225` | Windows Boot Manager reported a BCD problem in an earlier test. Check the complete store and the disk and partition identifiers. A `regf` header alone cannot establish that the store is valid. |
 | Red band with `DATA ABORT` | Record `FAULT PC`, `DFSR`, `DFAR`, and the last service. V2.1 hit this during exit. V2.2 corrected the affected path. |
-| Screen stays at `V3.0 EBS OK` | Capture `RT BAD MASK` and both marker rows. Compare with the `probe` result. Both V2.6 paths had the same last display. |
+| Screen stays at `V3.1 EBS OK` | Capture `RT BAD MASK` and both marker rows. Compare with the `probe` result. Both V2.6 paths had the same last display. |
 | Short red mark below the left edge of the two rows | Firmware may have received a reset request. Restart manually. Hardware reset is unavailable and the marker is suppressed after virtual transition. |
 
 When reporting a result, include the version, command, final terminal output, and a full-screen photo. Redact serial numbers, IMEIs, and personal file paths before posting publicly.

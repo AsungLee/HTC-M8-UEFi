@@ -8,6 +8,7 @@
 
 | 版本 | 功能 | 問題、處理與驗證 | 介面與觀察點 |
 |---|---|---|---|
+| [V3.1.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/474913690d8413138d723673663decb6e876d173) | 比較檔案與 FAT 目錄的空標記。 | V3.0 上鍵測試仍在退出前要求重設。V3.1 模擬目錄僅在 RAM 生效。 | 原選單不變，新增 UP RESUME、FAT VIEW。 |
 | [V3.0.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/cc00ee97ac08ff005546e4e392c69999f36f65ba) | BOOTARM 加入 RAM 標記和可選的單次上鍵測試。 | 修正 lumia 未啟用標記的問題，實體卡維持唯讀。WIN EFI 實測已建立標記，仍在退出前要求冷重設。 | 保留原選單，新增重設返回位址、協定 GUID 和變數查詢紀錄。 |
 | [V2.9.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/7f47d84895c9e90c171585ea02c468ee534e966e) | 新增首次開機標記的 4 KiB RAM 暫存及空檔案對照模式。 | 修正長路徑中段被計數器覆蓋的問題。BOOTARM 開檔回傳 80000008，WIN EFI 模擬空標記後仍要求重設。 | 選單不變，新增 RAM MARK 提示和 resume 指令。 |
 | [V2.8.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/d78bf2fbd4d0aa204ea23e601408cd2bb2899362) | 讀寫開檔先查找目標。暫時取得的唯讀控制代碼立即關閉。 | 區分找不到檔案與寫入保護。保留儲存裝置唯讀及手動重啟。實機顯示 CREATE LOOKUP 8000000E、開檔 80000008 和退出前冷重設。 | 新增 RW LOOKUP、CREATE LOOKUP、重設時機、類型與狀態。 |

@@ -109,6 +109,8 @@ int main(void){
  out->Close(out);
  assert(OpenFImpl(&obj,&out,alias,3,0)==0);
  assert(!out->Delete(out) && !Present290 && !Bytes290);
+ M[15]=6;Checked290=0;assert(!OpenFImpl(&obj,&out,alias,1,0) && Present290);out->Close(out);Present290=0;
+ M[15]=12;assert(OpenFImpl(&obj,&out,alias,create,0)==-8);
  M[14]=2;Checked290=0;M[15]=2;
  assert(!OpenFImpl(&obj,&out,alias,1,0) && Present290 && !Bytes290);
  out->Close(out);
