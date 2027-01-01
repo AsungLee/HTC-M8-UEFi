@@ -8,6 +8,7 @@
 
 | 版本 | 功能 | 問題、處理與驗證 | 介面與觀察點 |
 |---|---|---|---|
+| [V3.2.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/66f274b60a86d10eacfeaa0a572eb02d42010e56) | 建立 RAM 目錄前先驗證 SDCC2。 | V3.1 的 lumia-view 在相對磁區 21B 失敗，lumia-next 已模擬標記但仍要求退出前重設。V3.2 待實測。 | 新增 FAT STEP 和兩種磁區計數，前端選單不變。 |
 | [V3.1.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/474913690d8413138d723673663decb6e876d173) | 比較檔案與 FAT 目錄的空標記。 | V3.0 上鍵測試仍在退出前要求重設。V3.1 模擬目錄僅在 RAM 生效。 | 原選單不變，新增 UP RESUME、FAT VIEW。 |
 | [V3.0.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/cc00ee97ac08ff005546e4e392c69999f36f65ba) | BOOTARM 加入 RAM 標記和可選的單次上鍵測試。 | 修正 lumia 未啟用標記的問題，實體卡維持唯讀。WIN EFI 實測已建立標記，仍在退出前要求冷重設。 | 保留原選單，新增重設返回位址、協定 GUID 和變數查詢紀錄。 |
 | [V2.9.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/7f47d84895c9e90c171585ea02c468ee534e966e) | 新增首次開機標記的 4 KiB RAM 暫存及空檔案對照模式。 | 修正長路徑中段被計數器覆蓋的問題。BOOTARM 開檔回傳 80000008，WIN EFI 模擬空標記後仍要求重設。 | 選單不變，新增 RAM MARK 提示和 resume 指令。 |

@@ -22,11 +22,11 @@
 
 若最後只看到 `ENTER`，保留該行及上方數值。沒有回傳訊息只能確認最後一次畫面更新的位置。需要手動重啟。
 
-### V3.1 空標記對照
+### V3.2 空標記對照
 
-V3.0 UP TEST 已送出上鍵並建立 RAM 標記，仍在退出前要求冷重設。V3.1 用同一個 BOOTARM 和一次上鍵比較兩種空標記。先跑 `bash m8.sh lumia-next`，再從 FASTBOOT USB 另跑 `bash m8.sh lumia-view`。後者在 RAM 暫時修改一個 FAT 目錄磁區的讀取結果。兩者都不會保存首次開機進度。
+V3.1 在啟用 SDCC2 前讀取 FAT，實機在相對磁區 0x21B 回報 80000007。V3.2 先驗證讀卡，再建立 RAM 目錄。已完成上一版對照的裝置只需跑 `bash m8.sh lumia-view`，保留原卡。
 
-FAT VIEW INIT 失敗時請拍下代碼，不要格式化。此模式需要原有 Boot 目錄、無名稱衝突，且結尾同一磁區至少有四格空位。FAT VIEW READS 會在啟動後讀取模擬磁區時更新，不能證明載入器使用了標記。
+FAT VIEW INIT 失敗時請拍下代碼，不要格式化。此模式需要原有 Boot 目錄、無名稱衝突，且結尾同一磁區至少有四格空位。FAT RAW READS 和 FAT FS READS 分別記錄外部區塊讀取與內部檔案查找命中模擬磁區的次數。若仍失敗，請拍下 FAT STEP、FAT REL LBA 和 SD ERROR。
 
 ### V3.0 重設對照
 
@@ -78,14 +78,14 @@ Leaving LK2nd. USB will disconnect.
 
 | 欄位 | 如何判讀 |
 |---|---|
-| `V3.1 WIN EFI` | 新入口的映像已載入，裝置路徑檢查通過，準備執行。 |
-| `V3.1 BOOTARM` | 這次走原本的入口。使用 BLT 時也會顯示同一行。 |
+| `V3.2 WIN EFI` | 新入口的映像已載入，裝置路徑檢查通過，準備執行。 |
+| `V3.2 BOOTARM` | 這次走原本的入口。使用 BLT 時也會顯示同一行。 |
 | `SD ERROR` | 0 表示尚未記錄讀卡錯誤。非零時拍下錯誤碼和 `LAST ABS LBA`。 |
 | `BCD FILE READS` 與 `BCD SECTORS` | 程式可直接讀取磁區。檔案讀取為零時，也可能已讀取 BCD 所在磁區。 |
 | `MAINOS SECTORS` | 第二分割區的累計讀取量，包含重讀。非零表示已存取該區，無法單獨證明核心已執行。 |
 | `RW LOOKUP`、`CREATE LOOKUP` | 最近一次要求讀寫或建立檔案時的查找結果。0 表示找到，8000000E 表示找不到。此欄會被後續記憶體表查詢覆蓋。寫入仍被拒絕。 |
 | `RESET BEFORE EXIT` 或 `RESET AFTER EXIT` | 退出事件之前或之後收到重設要求。右側是類型，下行是呼叫者給的狀態碼。0 也可能伴隨重設。拍照後手動重啟。 |
-| `V3.1 EBS OK` | 舊版的 `EBS RETURN OK`。開機服務已退出，後續畫面可能不再更新。 |
+| `V3.2 EBS OK` | 舊版的 `EBS RETURN OK`。開機服務已退出，後續畫面可能不再更新。 |
 | `RT BAD MASK` | 0 表示 14 個函式入口及 4 個資料指標通過 Runtime 記憶體範圍檢查。`FFFFFFFF` 表示無法比對。其餘值請保留。 |
 
 ### 3　頂部短色塊
@@ -115,7 +115,7 @@ Leaving LK2nd. USB will disconnect.
 | `Windows Boot EFI directory missing`、檔案大小或 CRC 不符 | 新入口無法使用該份檔案。確認來源，再用 `lumia` 比對原入口。 |
 | `0xc0000225` | Windows Boot Manager 曾回報 BCD 問題。核對完整 BCD、磁碟與分割區識別碼。只有 `regf` 表頭仍不足以確認內容有效。 |
 | 紅帶與 `DATA ABORT` | 記下 `FAULT PC`、`DFSR`、`DFAR` 和最後服務。V2.1 曾在退出時出現，V2.2 修正了相關路徑。 |
-| 停在 `V3.1 EBS OK` | 記錄 `RT BAD MASK` 和兩列色塊，與 `probe` 結果比對。V2.6 的兩條入口都曾停在這裡。 |
+| 停在 `V3.2 EBS OK` | 記錄 `RT BAD MASK` 和兩列色塊，與 `probe` 結果比對。V2.6 的兩條入口都曾停在這裡。 |
 | 兩列色塊下方左側短紅條 | 韌體可能收到重設請求。沒有實作硬體重設，請手動重啟。虛擬位址切換後不再畫這條。 |
 
 回報時請附上版本、啟動指令、最後一段終端輸出及手機全螢幕照片。公開前請遮住序號、IMEI 和個人路徑。

@@ -10,7 +10,7 @@ This procedure runs experimental firmware in RAM. If you already have a working 
 ## 1. Check the phone and the test package
 
 1. On the Mac, have Bash, `shasum`, and `fastboot` from Android SDK Platform-Tools ready. Creating a card image also requires Python 3.
-2. Open the [M8 build workflow](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml). Choose the successful **HTC M8 UEFI V3.1.0-dev** [run 53162925117](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53162925117) for commit `47491369`. Download the ZIP under **Artifacts** and extract it into Downloads. If the artifact expires, a maintainer can use **Run workflow** on a branch at that revision. Keep all files from the same build together.
+2. Open the [M8 build workflow](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml). Choose the successful **HTC M8 UEFI V3.2.0-dev** [run 53164384193](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53164384193) for commit `66f274b6`. Download the ZIP under **Artifacts** and extract it into Downloads. If the artifact expires, a maintainer can use **Run workflow** on a branch at that revision. Keep all files from the same build together.
 3. With the phone powered off, insert the card. Select **FASTBOOT** from the HTC boot menu and connect the phone to the Mac by USB. Check that the phone displays **FASTBOOT USB**.
 4. Run `fastboot devices` first. If it lists multiple devices, disconnect the others before checking the product and model.
 
@@ -25,14 +25,14 @@ Only the Android M8 with `product` set to `m8_ul` and `modelid` set to `0P6B1100
 ## 2. Check the UEFI handoff
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V3.1.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.2.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh probe
 ```
 
 The launcher verifies both firmware files and both scripts, checks the phone model, and starts the loader in RAM. The USB device disconnects and reconnects once. After the script recognizes the second stage, it checks memory, the display, the card, and the BCD store. It then sends the matching FD and passes the Mac’s current UTC time to initialize the clock.
 
-When `M8 V3.1 RT PROBE` appears, the firmware is running its built-in control app. It checks the memory map, exits boot services, reads the clock, calls `SetVirtualAddressMap` with matching virtual and physical addresses, reads the clock again, and queries a missing variable. This run does not launch Windows.
+When `M8 V3.2 RT PROBE` appears, the firmware is running its built-in control app. It checks the memory map, exits boot services, reads the clock, calls `SetVirtualAddressMap` with matching virtual and physical addresses, reads the clock again, and queries a missing variable. This run does not launch Windows.
 
 - At `PROBE PASS`, photograph the screen and restart manually in HTC **FASTBOOT USB**. Run the Windows test below in the same directory.
 - At `PROBE STOP` or an `ENTER` line that stays on screen, photograph the full display and check the [troubleshooting guide](DEMO.md). Keep the card unchanged.
@@ -45,11 +45,11 @@ The `efi` mode loads `\Windows\Boot\EFI\BOOTMGFW.EFI` from the ESP. UEFI uses `L
 
 When the terminal says USB will disconnect, use the [on-screen guide](DEMO.md) to follow the handoff. Leave the cable in place and do not run `fastboot stage` again.
 
-### V3.1 empty marker comparison
+### V3.2 empty marker comparison
 
-V3.0 UP TEST delivered Up and created the RAM marker, then requested a cold reset before exit. Compare two empty markers with the same BOOTARM and one Up. Run `bash m8.sh lumia-next` first, then return to FASTBOOT USB and run `bash m8.sh lumia-view` separately. The latter overlays a FAT directory sector in RAM. Neither mode restores first-boot progress.
+V3.1 accessed FAT before enabling SDCC2 and failed at relative sector 0x21B with 80000007. V3.2 validates live reads before building the RAM view. If you completed the previous comparison, run only `bash m8.sh lumia-view` on the same card.
 
-Photograph any FAT VIEW INIT error. Keep the card intact. This test requires an existing Boot directory, no name collision and four slots at the directory end in one sector. FAT VIEW READS counts reads of the overlaid sector during launch. It cannot establish that the loader used the marker.
+Photograph any FAT VIEW INIT error. Keep the card intact. This test requires an existing Boot directory, no name collision and four slots at the directory end in one sector. FAT RAW READS counts sector hits outside the internal lookup. FAT FS READS counts internal hits. If setup fails, photograph FAT STEP, FAT REL LBA and SD ERROR.
 
 ### V3.0 reset comparison
 
@@ -88,7 +88,7 @@ Place both images in `~/Downloads/M8-Lumia-v2/` with the exact filenames below. 
 | `MainOS.img` | 2,753,560,576 | `cf87529ecf9f9db106a5da9fc0a37ac645f00b2486e54a33bbc1455abde00de7` |
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V3.1.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.2.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh prepare
 ```
