@@ -22,11 +22,15 @@
 
 若最後只看到 `ENTER`，保留該行及上方數值。沒有回傳訊息只能確認最後一次畫面更新的位置。需要手動重啟。
 
-### V3.4 空標記對照
+### V3.5 重設前的變數與開機設定
 
-V3.3 已找到模擬標記，但開檔時回報寫入保護。V3.4 將同一標記的檔案寫入與 FAT 磁區讀取連到 RAM。若已測過 V3.3，沿用原卡執行 `bash m8.sh lumia-view`。
+V3.4 已能開啟 RAM 標記，但仍在退出開機服務前要求重設。V3.5 分開記錄變數查詢結果。從 V3.4 接續測試時，沿用原卡執行 `bash m8.sh lumia-view`。請一併提供終端機的 BCD 報告與手機全螢幕照片。
 
 只有確認原檔不存在、且模擬目錄通過讀回檢查後，才允許指定的完整標記路徑寫入 RAM。上限為 4096 位元組，實際容量取決於可用叢集。重啟後內容消失。RAM MARK OPEN 表示取得控制代碼，RAM MARK BYTES 表示寫入後的長度。若出現 RAM GROW FAIL，請記錄旁邊的狀態碼。退出前要求重設時，部分協定資訊會改為顯示先前六次變數查詢的名稱和廠商 GUID 前八碼。最後一次查詢顯示在 VAR GET MISSES 下方。
+
+VAR GET OK、VAR GET MISSES、VAR SIZE PROBES 分別統計成功、找不到和緩衝區太小的查詢。清單涵蓋這三種結果，最後顯示的名稱未必是失敗原因。SetupMode=1 和 SecureBoot=0 僅描述這套 RAM 韌體的狀態。手機的安全設定不變，也不產生 DeviceID。
+
+腳本會先用 Python 3 讀取 ~/Downloads/M8-Lumia-v2 下的 M8-V2-SD.img。若不存在，改讀 EFIESP.img.partial。星號標示 BCD 預設項目，無法據此確定實際執行的項目。找不到映像或 BCD 校驗不符時會略過報告，繼續測試。單獨查看報告可執行 `bash m8.sh bcd`。
 
 SPILL ABS LBA 表示沿用下一個磁區。RAM FAT CLUSTER 表示只在記憶體延伸目錄。FAT STEP 8 會在前 1024 個 FAT 磁區內尋找空閒叢集並核對副本。若失敗，請拍下完整畫面，保留原卡。FAT RAW READS 和 FAT FS READS 分別記錄外部區塊讀取與內部檔案查找命中模擬磁區的次數。若仍失敗，請拍下 FAT STEP、FAT REL LBA 和 SD ERROR。
 
@@ -80,14 +84,14 @@ Leaving LK2nd. USB will disconnect.
 
 | 欄位 | 如何判讀 |
 |---|---|
-| `V3.4 WIN EFI` | 新入口的映像已載入，裝置路徑檢查通過，準備執行。 |
-| `V3.4 BOOTARM` | 這次走原本的入口。使用 BLT 時也會顯示同一行。 |
+| `V3.5 WIN EFI` | 新入口的映像已載入，裝置路徑檢查通過，準備執行。 |
+| `V3.5 BOOTARM` | 這次走原本的入口。使用 BLT 時也會顯示同一行。 |
 | `SD ERROR` | 0 表示尚未記錄讀卡錯誤。非零時拍下錯誤碼和 `LAST ABS LBA`。 |
 | `BCD FILE READS` 與 `BCD SECTORS` | 程式可直接讀取磁區。檔案讀取為零時，也可能已讀取 BCD 所在磁區。 |
 | `MAINOS SECTORS` | 第二分割區的累計讀取量，包含重讀。非零表示已存取該區，無法單獨證明核心已執行。 |
 | `RW LOOKUP`、`CREATE LOOKUP` | 最近一次要求讀寫或建立檔案時的查找結果。0 表示找到，8000000E 表示找不到。此欄會被後續記憶體表查詢覆蓋。寫入仍被拒絕。 |
 | `RESET BEFORE EXIT` 或 `RESET AFTER EXIT` | 退出事件之前或之後收到重設要求。右側是類型，下行是呼叫者給的狀態碼。0 也可能伴隨重設。拍照後手動重啟。 |
-| `V3.4 EBS OK` | 舊版的 `EBS RETURN OK`。開機服務已退出，後續畫面可能不再更新。 |
+| `V3.5 EBS OK` | 舊版的 `EBS RETURN OK`。開機服務已退出，後續畫面可能不再更新。 |
 | `RT BAD MASK` | 0 表示 14 個函式入口及 4 個資料指標通過 Runtime 記憶體範圍檢查。`FFFFFFFF` 表示無法比對。其餘值請保留。 |
 
 ### 3　頂部短色塊
@@ -117,7 +121,7 @@ Leaving LK2nd. USB will disconnect.
 | `Windows Boot EFI directory missing`、檔案大小或 CRC 不符 | 新入口無法使用該份檔案。確認來源，再用 `lumia` 比對原入口。 |
 | `0xc0000225` | Windows Boot Manager 曾回報 BCD 問題。核對完整 BCD、磁碟與分割區識別碼。只有 `regf` 表頭仍不足以確認內容有效。 |
 | 紅帶與 `DATA ABORT` | 記下 `FAULT PC`、`DFSR`、`DFAR` 和最後服務。V2.1 曾在退出時出現，V2.2 修正了相關路徑。 |
-| 停在 `V3.4 EBS OK` | 記錄 `RT BAD MASK` 和兩列色塊，與 `probe` 結果比對。V2.6 的兩條入口都曾停在這裡。 |
+| 停在 `V3.5 EBS OK` | 記錄 `RT BAD MASK` 和兩列色塊，與 `probe` 結果比對。V2.6 的兩條入口都曾停在這裡。 |
 | 兩列色塊下方左側短紅條 | 韌體可能收到重設請求。沒有實作硬體重設，請手動重啟。虛擬位址切換後不再畫這條。 |
 
 回報時請附上版本、啟動指令、最後一段終端輸出及手機全螢幕照片。公開前請遮住序號、IMEI 和個人路徑。

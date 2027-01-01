@@ -20,6 +20,14 @@ def check(root):
 #define CONST const
 #define EFIAPI
 #define TRUE 1
+#define EFI_VARIABLE_BOOTSERVICE_ACCESS 2
+#define EFI_VARIABLE_RUNTIME_ACCESS 4
+#define EFI_BUFFER_TOO_SMALL -5
+#define EFI_NOT_FOUND -14
+#define CompareGuid(a,b) (!memcmp(a,b,sizeof(EFI_GUID)))
+#define CopyMem memcpy
+typedef uint8_t UINT8;
+static void Signal250(int n){}
 #define FALSE 0
 #define EFI_ERROR(x) ((x)<0)
 #define EFI_INVALID_PARAMETER -2
@@ -41,7 +49,7 @@ static void Line(const char *s,int n){}
 static void Poll14(void){}
 ''' + extract(g,'STATIC EFI_STATUS Protocol300','STATIC EFI_STATUS EFIAPI Locate8Impl') + extract(
         g,'STATIC EFI_STATUS EFIAPI Key14Impl','STATIC EFI_STATUS EFIAPI Key14('
-    ) + extract(c,'STATIC CHAR8 Var300','STATIC EFI_STATUS EFIAPI Read250') + r'''
+    ) + extract(c,'STATIC CHAR8 Var300','STATIC EFI_STATUS EFIAPI Set250') + r'''
 int main(void){
  EFI_GUID G={0xabcdef01,0xff22,0x4455,{0x88,0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff}};
  EFI_INPUT_KEY k;
@@ -66,6 +74,25 @@ int main(void){
  Virtual=0;
  for(int i=1;i<=9;i++){G.Data1=i;Note300(0,L"test",&G);}
  assert(Rows340==6 && Guid340[Next340]==3 && Guid340[(Next340+5)%6]==8 && Vendor300[0]==9);
+ EFI_GUID global=Global350;
+ CHAR16 name[11]={0};
+ UINT8 value=99;
+ UINT32 attr=0;
+ UINTN size=0;
+ assert(Read250(L"SetupMode",&global,&attr,&size,0)==-5 && size==1 && attr==6);
+ assert(!Read250(L"SetupMode",&global,&attr,&size,&value) && value==1);
+ assert(!Read250(L"SecureBoot",&global,0,&size,&value) && value==0);
+ assert(Read250(L"DeviceID",&G,0,&size,&value)==-14);
+ global.Data4[7]^=1;
+ assert(Read250(L"SetupMode",&global,0,&size,&value)==-14);
+ assert(Hits350==2 && Small350==1 && Miss350==2);
+ size=2;
+ assert(Next250(&size,name,&global)==-5 && size==20);
+ assert(!Next250(&size,name,&global) && !memcmp(name,L"SetupMode",20));
+ assert(Next250(&size,name,&global)==-5 && size==22);
+ assert(!Next250(&size,name,&global) && !memcmp(name,L"SecureBoot",22));
+ assert(Next250(&size,name,&global)==-14);
+
 }
 '''
     with tempfile.TemporaryDirectory() as tmp:

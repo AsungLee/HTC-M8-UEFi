@@ -8,7 +8,8 @@
 
 | 版本 | 功能 | 問題、處理與驗證 | 介面與觀察點 |
 |---|---|---|---|
-| [V3.4.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/ef6681465b34007528c1e55c00cd07e594965baf) | 模擬標記支援 RAM 寫入，同步 FAT 資料、目錄和叢集鏈。 | 修正 lumia-view 誤將模擬檔案當作實體唯讀檔案的問題。冷重設原因仍待確認。 | 保留選單，重設時顯示最近七次變數讀取。 |
+| [V3.5.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/08246d357ba3154855c2ab254aa1cc5d870d3e8b) | 支援讀取及列舉 SetupMode 和 SecureBoot，新增離線 BCD 報告。 | 修正所有變數一律回報找不到的問題。冷重設原因待確認。 | 保留選單，分開顯示成功、查無變數與緩衝區不足次數。 |
+| [V3.4.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/ef6681465b34007528c1e55c00cd07e594965baf) | 模擬標記支援 RAM 寫入，同步 FAT 資料、目錄和叢集鏈。 | 修正 lumia-view 誤將模擬檔案當作實體唯讀檔案的問題。實機已成功開檔，仍在退出前要求冷重設。 | 保留選單，重設時顯示最近七次變數讀取。 |
 | [V3.3.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/deaa8996ce6818bedc638cfa4fda5a1378b2fcf0) | 支援目錄跨磁區及 RAM 叢集延伸。 | 修正同一磁區不足四格時過早回報 8000000B。實機目錄建立成功，開檔回傳 80000008。 | 新增 SPILL ABS LBA 和 RAM FAT CLUSTER。 |
 | [V3.2.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/66f274b60a86d10eacfeaa0a572eb02d42010e56) | 建立 RAM 目錄前先驗證 SDCC2。 | V3.1 的 lumia-view 在相對磁區 21B 失敗，lumia-next 已模擬標記但仍要求退出前重設。V3.2 讀卡成功，停於 FAT STEP 6。 | 新增 FAT STEP 和兩種磁區計數，前端選單不變。 |
 | [V3.1.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/474913690d8413138d723673663decb6e876d173) | 比較檔案與 FAT 目錄的空標記。 | V3.0 上鍵測試仍在退出前要求重設。V3.1 模擬目錄僅在 RAM 生效。 | 原選單不變，新增 UP RESUME、FAT VIEW。 |
