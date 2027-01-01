@@ -1,4 +1,4 @@
-name: HTC M8 UEFI V2.6.0-dev
+name: HTC M8 UEFI V2.7.0-dev
 'on':
   workflow_dispatch: {}
   push:
@@ -77,6 +77,220 @@ jobs:
       shell: bash
       run: |
         mkdir -p edk2/M8Pkg/{Sec,Gop,Include,HobPointer}
+        cat > edk2/M8Pkg/Gop/RuntimeAudit.h <<'M8_SOURCE_EOF'
+        /* The order of the service bits matches the UEFI runtime table.
+           Check physical addresses against the actual, potentially padded map. */
+        #ifndef M8_RUNTIME_AUDIT_H
+        #define M8_RUNTIME_AUDIT_H
+
+        STATIC BOOLEAN
+        ValidMap270 (EFI_MEMORY_DESCRIPTOR *Map, UINTN Bytes, UINTN Stride)
+        {
+          return Map != NULL && Bytes != 0 && Stride >= sizeof (*Map) &&
+                 (Stride & 7) == 0 && ((UINTN)Map & 7) == 0 && Bytes % Stride == 0;
+        }
+
+        STATIC UINT32
+        Audit270 (EFI_SYSTEM_TABLE *St, EFI_MEMORY_DESCRIPTOR *Map, UINTN Bytes, UINTN Stride)
+        {
+          EFI_RUNTIME_SERVICES *R;
+          EFI_MEMORY_DESCRIPTOR *D;
+          UINTN Ptr[18], Off, I;
+          UINT32 Bad = 0x3ffffU;
+          if (!St || !St->RuntimeServices || !ValidMap270 (Map, Bytes, Stride)) return 0xffffffffU;
+          R = St->RuntimeServices;
+          Ptr[0]  = (UINTN)R->GetTime;
+          Ptr[1]  = (UINTN)R->SetTime;
+          Ptr[2]  = (UINTN)R->GetWakeupTime;
+          Ptr[3]  = (UINTN)R->SetWakeupTime;
+          Ptr[4]  = (UINTN)R->SetVirtualAddressMap;
+          Ptr[5]  = (UINTN)R->ConvertPointer;
+          Ptr[6]  = (UINTN)R->GetVariable;
+          Ptr[7]  = (UINTN)R->GetNextVariableName;
+          Ptr[8]  = (UINTN)R->SetVariable;
+          Ptr[9]  = (UINTN)R->GetNextHighMonotonicCount;
+          Ptr[10] = (UINTN)R->ResetSystem;
+          Ptr[11] = (UINTN)R->UpdateCapsule;
+          Ptr[12] = (UINTN)R->QueryCapsuleCapabilities;
+          Ptr[13] = (UINTN)R->QueryVariableInfo;
+          Ptr[14] = (UINTN)St;
+          Ptr[15] = (UINTN)R;
+          Ptr[16] = (UINTN)St->FirmwareVendor;
+          Ptr[17] = (UINTN)St->ConfigurationTable;
+          if (!St->NumberOfTableEntries && !Ptr[17]) Bad &= ~(1U << 17);
+          for (Off = 0; Off < Bytes; Off += Stride) {
+            D = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + Off);
+            if (!(D->Attribute & EFI_MEMORY_RUNTIME)) continue;
+            if (D->Type != EfiRuntimeServicesCode && D->Type != EfiRuntimeServicesData) continue;
+            for (I = D->Type == EfiRuntimeServicesCode ? 0 : 14; I < 18; ++I) {
+              UINT64 P = I < 14 ? Ptr[I] & ~(UINTN)1 : Ptr[I];
+              if (P && P >= D->PhysicalStart &&
+                  ((P - D->PhysicalStart) >> 12) < D->NumberOfPages) Bad &= ~(1U << I);
+            }
+          }
+          return Bad;
+        }
+        #endif
+        M8_SOURCE_EOF
+        cat > edk2/M8Pkg/Gop/Probe.c <<'M8_SOURCE_EOF'
+        /* Standalone control experiment. Never dispatched on the Windows paths.
+           No console, Boot Services or library globals are needed after exit. */
+        #include <Uefi.h>
+        #include "../Include/M8.h"
+        #include "font.h"
+        #include "RuntimeAudit.h"
+
+        STATIC UINT64 Storage[8192];
+
+        STATIC VOID
+        Paint (UINTN Row, CONST CHAR8 *Text, UINT32 Value, UINT16 Color)
+        {
+          volatile UINT16 *Fb = (volatile UINT16 *)(UINTN)M8_FB;
+          UINTN I, X, Y;
+          UINT8 C;
+          if (Row >= 20) return;
+          for (I = 0; I < 32; I++) {
+            if (I < 24) C = *Text ? *Text++ : ' ';
+            else C = "0123456789ABCDEF"[(Value >> (4*(31-I))) & 15];
+            for (Y = 0; Y < 48; Y++) for (X = 0; X < 32; X++)
+              Fb[(236+Row*76+Y)*M8_WIDTH + 28 + I*32 + X] =
+                (Font[C & 127][Y/4] & (128 >> (X/4))) ? Color : 0x1082;
+          }
+          __asm__ volatile ("dsb sy" ::: "memory");
+        }
+
+        STATIC VOID
+        Stop (BOOLEAN Success, UINT32 Code)
+        {
+          Paint (16, Success ? "PROBE PASS" : "PROBE STOP", Code, Success ? 0x07e0 : 0xf800);
+          Paint (17, "END - MANUAL RESTART", 0, 0xffff);
+          for (;;) __asm__ volatile ("wfi");
+        }
+
+        /* Keep descriptor padding and trailing fields verbatim. Do not modify
+           the map until ExitBootServices has accepted its key. */
+        STATIC UINTN
+        Identity270 (EFI_MEMORY_DESCRIPTOR *Map, UINTN Bytes, UINTN Stride)
+        {
+          UINT8 *P = (UINT8 *)Map;
+          UINTN Src, Dst = 0, I;
+          if (!ValidMap270 (Map, Bytes, Stride)) return 0;
+          for (Src = 0; Src < Bytes; Src += Stride) {
+            EFI_MEMORY_DESCRIPTOR *D = (EFI_MEMORY_DESCRIPTOR *)(P + Src);
+            if (!(D->Attribute & EFI_MEMORY_RUNTIME)) continue;
+            if (!D->NumberOfPages || (D->PhysicalStart & 4095) || D->PhysicalStart >= 0x100000000ULL ||
+                D->NumberOfPages > ((0x100000000ULL - D->PhysicalStart) >> 12)) return 0;
+            if (Src != Dst) for (I = 0; I < Stride; I++) P[Dst + I] = P[Src + I];
+            ((EFI_MEMORY_DESCRIPTOR *)(P + Dst))->VirtualStart = D->PhysicalStart;
+            Dst += Stride;
+          }
+          return Dst;
+        }
+
+        /* Check without temporarily writing zeros into live firmware headers. */
+        STATIC BOOLEAN
+        CrcValid270 (EFI_TABLE_HEADER *H, UINTN Limit)
+        {
+          UINTN I, J;
+          UINT32 Sum = ~0U;
+          if (!H || H->HeaderSize < sizeof (*H) || H->HeaderSize > Limit) return FALSE;
+          for (I = 0; I < H->HeaderSize; ++I) {
+            if (I < 16 || I >= 20) Sum ^= ((UINT8 *)H)[I];
+            for (J = 0; J < 8; ++J) Sum = (Sum >> 1) ^ (0xedb88320U & (0U - (Sum & 1U)));
+          }
+          return ~Sum == H->CRC32;
+        }
+
+        STATIC VOID
+        CheckTables (EFI_SYSTEM_TABLE *St, UINTN Row)
+        {
+          UINT32 Errors = 0;
+          if (St->BootServices) Errors |= 1;
+          if (!CrcValid270 (&St->Hdr, sizeof (*St))) Errors |= 2;
+          if (!St->RuntimeServices ||
+              !CrcValid270 (&St->RuntimeServices->Hdr, sizeof (EFI_RUNTIME_SERVICES))) Errors |= 4;
+          Paint (Row, "TABLE ERROR MASK", Errors, Errors ? 0xf800 : 0x07ff);
+          if (Errors) Stop (FALSE, Row);
+        }
+
+        STATIC VOID
+        ClockTest (EFI_RUNTIME_SERVICES *Rt, UINTN Row)
+        {
+          EFI_TIME Time;
+          EFI_STATUS S;
+          Paint (Row, "GET TIME ENTER", 0, 0xffe0);
+          S = Rt->GetTime (&Time, NULL);
+          Paint (Row, "GET TIME RETURN", (UINT32)S, 0x07ff);
+          if (S != EFI_SUCCESS || Time.Year < 2000 || Time.Year > 2099 ||
+              !Time.Month || Time.Month > 12 || !Time.Day || Time.Day > 31 ||
+              Time.Hour > 23 || Time.Minute > 59 || Time.Second > 59 ||
+              Time.Nanosecond >= 1000000000U) Stop (FALSE, Row);
+        }
+
+        EFI_STATUS EFIAPI
+        UefiMain (EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
+        {
+          EFI_BOOT_SERVICES *Bs = St->BootServices;
+          EFI_MEMORY_DESCRIPTOR *Map = (EFI_MEMORY_DESCRIPTOR *)Storage;
+          EFI_STATUS S = EFI_ABORTED;
+          UINTN Bytes = 0, Key = 0, Stride = 0, Try, I, Size = 0;
+          UINT32 Version = 0, Bad;
+          EFI_GUID Guid = {0x35201062,0x7e8f,0x459e,{0x9d,0xca,0x32,0xc6,0x2c,0x08,0xfa,0x27}};
+          volatile UINT16 *Fb = (volatile UINT16 *)(UINTN)M8_FB;
+          for (I = 0; I < M8_WIDTH * M8_HEIGHT; ++I) Fb[I] = 0;
+          Paint (0, "M8 V2.7 RT PROBE", 0x270, 0xffff);
+          Paint (1, "NO WINDOWS / ID MAP", 0, 0xffff);
+          for (Try = 0; Try < 3; ++Try) {
+            Bytes = sizeof (Storage);
+            S = Bs->GetMemoryMap (&Bytes, Map, &Key, &Stride, &Version);
+            Paint (2, "GET MEMORY MAP", (UINT32)S, 0x07ff);
+            if (S != EFI_SUCCESS || Bytes > sizeof (Storage) || Version != EFI_MEMORY_DESCRIPTOR_VERSION)
+              Stop (FALSE, 2);
+            Bad = Audit270 (St, Map, Bytes, Stride);
+            Paint (3, "RT BAD MASK", Bad, Bad ? 0xf800 : 0x07ff);
+            if (Bad) Stop (FALSE, 3);
+            Paint (4, "EBS ENTER KEY", (UINT32)Key, 0xffe0);
+            S = Bs->ExitBootServices (Image, Key);
+            Paint (5, "EBS RETURN", (UINT32)S, 0x07ff);
+            if (S != EFI_INVALID_PARAMETER) break;
+          }
+          if (S != EFI_SUCCESS) Stop (FALSE, 5);
+          CheckTables (St, 6);
+          ClockTest (St->RuntimeServices, 7);
+          Bytes = Identity270 (Map, Bytes, Stride);
+          if (!Bytes) Stop (FALSE, 8);
+          Paint (8, "RT DESCRIPTORS", (UINT32)(Bytes / Stride), 0x07ff);
+          Paint (9, "SET VA MAP ENTER", 0, 0xffe0);
+          S = St->RuntimeServices->SetVirtualAddressMap (Bytes, Stride, Version, Map);
+          Paint (10, "SET VA MAP RETURN", (UINT32)S, 0x07ff);
+          if (S != EFI_SUCCESS) Stop (FALSE, 10);
+          CheckTables (St, 11);
+          ClockTest (St->RuntimeServices, 12);
+          Paint (13, "GET VARIABLE ENTER", 0, 0xffe0);
+          S = St->RuntimeServices->GetVariable (L"M8Probe", &Guid, NULL, &Size, NULL);
+          Paint (14, "GET VARIABLE RETURN", (UINT32)S, 0x07ff);
+          if (S != EFI_NOT_FOUND) Stop (FALSE, 14);
+          Paint (15, "EMPTY STORE EXPECTED", (UINT32)EFI_NOT_FOUND, 0xffff);
+          Stop (TRUE, 0);
+          return EFI_ABORTED;
+        }
+        M8_SOURCE_EOF
+        cat > edk2/M8Pkg/Gop/M8Probe.inf <<'M8_SOURCE_EOF'
+        [Defines]
+          INF_VERSION = 0x00010005
+          BASE_NAME = M8Probe
+          FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa27
+          MODULE_TYPE = UEFI_APPLICATION
+          VERSION_STRING = 2.7.0
+          ENTRY_POINT = UefiMain
+        [Sources]
+          Probe.c
+          RuntimeAudit.h
+        [Packages]
+          MdePkg/MdePkg.dec
+        [LibraryClasses]
+          UefiApplicationEntryPoint
+        M8_SOURCE_EOF
         cat > edk2/M8Pkg/Gop/Clock.c <<'M8_SOURCE_EOF'
         #include <Uefi.h>
         #include <Library/BaseLib.h>
@@ -93,13 +307,13 @@ jobs:
           __asm__ volatile("mrc p15,0,%0,c2,c0,2":"=r"(Config));
           if(!(Control&1)||(Config&0x80000000U))return;
           __asm__ volatile("mrc p15,0,%0,c7,c4,0":"=r"(Old));
-          for(Y=90;Y<130;Y++){
-            Addr=0x10a44000U+Y*2160+64+Stage*688;
+          for(Y=Stage==3?144:90;Y<(Stage==3?178U:130U);Y++){
+            Addr=0x10a44000U+Y*2160+64+(Stage==3?0:Stage*688);
             for(X=0;X<=630;X+=630){
               __asm__ volatile("mcr p15,0,%1,c7,c8,1\n isb\n mrc p15,0,%0,c7,c4,0":"=r"(Par):"r"(Addr+X):"memory");
               if((Par&0xfffff003U)!=((Addr+X)&0xfffff000U))goto End;
             }
-            for(X=0;X<316;X++)((volatile UINT16 *)(UINTN)Addr)[X]=Stage==0?0xffff:Stage==1?0xffe0:0xf81f;
+            for(X=0;X<316;X++)((volatile UINT16 *)(UINTN)Addr)[X]=Stage==3?0xf800:Stage==0?0xffff:Stage==1?0xffe0:0xf81f;
           }
         End:
           __asm__ volatile("mcr p15,0,%0,c7,c4,0\n dsb sy"::"r"(Old):"memory");
@@ -170,11 +384,30 @@ jobs:
         STATIC EFI_STATUS EFIAPI NoSet(EFI_TIME *Time){return EFI_UNSUPPORTED;}
         STATIC EFI_STATUS EFIAPI NoWake(BOOLEAN *Enabled,BOOLEAN *Pending,EFI_TIME *Time){return EFI_UNSUPPORTED;}
         STATIC EFI_STATUS EFIAPI NoAlarm(BOOLEAN Enabled,EFI_TIME *Time){return EFI_UNSUPPORTED;}
+        /* No persistent counter, capsule transport or board reset driver is present.
+           Keep the slots in runtime memory, including the non-returning reset path. */
+        STATIC CHAR16 Vendor270[] = L"HTC One M8 UEFI";
+        STATIC EFI_STATUS EFIAPI High270 (UINT32 *High) {
+          return High ? EFI_UNSUPPORTED : EFI_INVALID_PARAMETER;
+        }
+        STATIC EFI_STATUS EFIAPI Update270 (EFI_CAPSULE_HEADER **Caps, UINTN N, EFI_PHYSICAL_ADDRESS List) {
+          return EFI_UNSUPPORTED;
+        }
+        STATIC EFI_STATUS EFIAPI Query270 (EFI_CAPSULE_HEADER **Caps, UINTN N, UINT64 *Size, EFI_RESET_TYPE *Type) {
+          return EFI_UNSUPPORTED;
+        }
+        STATIC VOID EFIAPI Reset270 (EFI_RESET_TYPE Type, EFI_STATUS Status, UINTN N, VOID *Data) {
+          /* No speculative PMIC writes. Use the existing guarded physical marker only. */
+          if (!Virtual) M8Mark (3);
+          for (;;) __asm__ volatile ("wfi");
+        }
+
         EFI_STATUS EFIAPI M8ClockEntry(EFI_HANDLE H,EFI_SYSTEM_TABLE *St){
           EFI_EVENT X,V;
           EFI_STATUS S;
           EFI_RUNTIME_SERVICES *R=St->RuntimeServices;
           EFI_RUNTIME_SERVICES Old=*R;
+          EFI_SYSTEM_TABLE Before=*St;
           UINT64 Hz,Start,End;
           UINT32 Crc;
           Hz=GetPerformanceCounterProperties(&Start,&End);
@@ -188,13 +421,21 @@ jobs:
           if(EFI_ERROR(S)){gBS->CloseEvent(X);return S;}
           R->GetTime=Clock152;R->SetTime=NoSet;R->GetWakeupTime=NoWake;R->SetWakeupTime=NoAlarm;
           R->GetVariable=Read250;R->GetNextVariableName=Next250;R->SetVariable=Set250;R->QueryVariableInfo=Info250;
+          R->GetNextHighMonotonicCount=High270;R->ResetSystem=Reset270;
+          R->UpdateCapsule=Update270;R->QueryCapsuleCapabilities=Query270;
+          St->FirmwareVendor=Vendor270;St->FirmwareRevision=0x00020700U;
+          St->Hdr.CRC32=0;
+          S=gBS->CalculateCrc32(St,St->Hdr.HeaderSize,&Crc);
+          if(EFI_ERROR(S))goto Restore;
+          St->Hdr.CRC32=Crc;
           R->Hdr.CRC32=0;
           S=gBS->CalculateCrc32(R,R->Hdr.HeaderSize,&Crc);
           if(!EFI_ERROR(S)){
             R->Hdr.CRC32=Crc;
             S=gBS->InstallProtocolInterface(&H,&gEfiRealTimeClockArchProtocolGuid,EFI_NATIVE_INTERFACE,NULL);
           }
-          if(EFI_ERROR(S)){*R=Old;gBS->CloseEvent(V);gBS->CloseEvent(X);}
+        Restore:
+          if(EFI_ERROR(S)){*St=Before;*R=Old;gBS->CloseEvent(V);gBS->CloseEvent(X);}
           return S;
         }
         M8_SOURCE_EOF
@@ -204,7 +445,7 @@ jobs:
           BASE_NAME = M8Clock
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa25
           MODULE_TYPE = DXE_RUNTIME_DRIVER
-          VERSION_STRING = 2.6.0
+          VERSION_STRING = 2.7.0
           ENTRY_POINT = M8ClockEntry
         [Sources]
           Clock.c
@@ -227,7 +468,10 @@ jobs:
         M8_SOURCE_EOF
         cat > edk2/M8Pkg/Gop/Gop.c <<'M8_SOURCE_EOF'
         #include <Uefi.h>
+        #include <PiDxe.h>
+        #include <Library/DxeServicesLib.h>
         #include <Library/DevicePathLib.h>
+        #include "RuntimeAudit.h"
         #include <Protocol/GraphicsOutput.h>
         #include <Library/BaseLib.h>
         #include <Library/BaseMemoryLib.h>
@@ -374,7 +618,6 @@ jobs:
 
         /* Unthrottled trace. No boot services, allocation or formatting library here. */
         STATIC UINT32 Serial151,Depth151;
-        STATIC EFI_RUNTIME_SERVICES SavedRt151;
         STATIC CONST CHAR8 *Last160="INIT";
         STATIC CHAR8 Old151[9][33];
         STATIC VOID Draw151(UINTN LineNo,CONST CHAR8 *Label,UINT32 V){
@@ -406,60 +649,6 @@ jobs:
           return Status;
         }
         #define ENTER151(N,A) Enter151(N,(UINT32)(A),(UINTN)__builtin_return_address(0))
-        /* Boot-only UTC from the host, advanced by the ARM performance counter. */
-        STATIC UINT64 EpochTicks152;
-        STATIC UINT32 Hz152,TimeCalls152;
-        STATIC BOOLEAN Leap152(UINT32 Y){
-          return (Y%4==0 && (Y%100!=0 || Y%400==0));
-        }
-        STATIC EFI_STATUS Clock152(EFI_TIME *T,EFI_TIME_CAPABILITIES *Cap){
-          STATIC CONST UINT8 DaysInMonth[12]={31,28,31,30,31,30,31,31,30,31,30,31};
-          UINT64 Now,Elapsed;
-          UINT32 Fraction,Seconds,Days,Y,Month,Length;
-          if(!T)return EFI_INVALID_PARAMETER;
-          if(!Hz152||M[13]<946684800U||M[13]>4102444799U)return EFI_DEVICE_ERROR;
-          Now=GetPerformanceCounter();
-          if(Now<EpochTicks152)return EFI_DEVICE_ERROR;
-          Elapsed=DivU64x32Remainder(Now-EpochTicks152,Hz152,&Fraction);
-          if(Elapsed>0xffffffffU-M[13])return EFI_DEVICE_ERROR;
-          Seconds=M[13]+(UINT32)Elapsed;
-          Days=Seconds/86400U;Seconds%=86400U;
-          for(Y=1970;;Y++){
-            Length=365+Leap152(Y);
-            if(Days<Length)break;
-            Days-=Length;
-          }
-          for(Month=0;Month<12;Month++){
-            Length=DaysInMonth[Month]+(Month==1&&Leap152(Y));
-            if(Days<Length)break;
-            Days-=Length;
-          }
-          if(Month>=12)return EFI_DEVICE_ERROR;
-          ZeroMem(T,sizeof(*T));
-          T->Year=(UINT16)Y;T->Month=(UINT8)(Month+1);T->Day=(UINT8)(Days+1);
-          T->Hour=(UINT8)(Seconds/3600);T->Minute=(UINT8)((Seconds/60)%60);T->Second=(UINT8)(Seconds%60);
-          T->Nanosecond=(UINT32)DivU64x32(MultU64x32(Fraction,1000000000U),Hz152);
-          T->TimeZone=0;
-          if(Cap){ZeroMem(Cap,sizeof(*Cap));Cap->Resolution=Hz152;Cap->Accuracy=0;Cap->SetsToZero=FALSE;}
-          return EFI_SUCCESS;
-        }
-        STATIC EFI_STATUS EFIAPI Time151(EFI_TIME *T,EFI_TIME_CAPABILITIES *Cap){
-          EFI_STATUS S;
-          ENTER151("RT GET TIME",M[13]);
-          S=Hz152?Clock152(T,Cap):SavedRt151.GetTime(T,Cap);
-          TimeCalls152++;
-          Field15(20,EFI_ERROR(S)?"GET TIME ERROR":"GET TIME OK",EFI_ERROR(S)?S:TimeCalls152,TimeCalls152==1||EFI_ERROR(S));
-          return Done151(S);
-        }
-        STATIC EFI_STATUS EFIAPI Var151(CHAR16 *Name,EFI_GUID *Guid,UINT32 *Attr,UINTN *Size,VOID *Data){
-          ENTER151("RT GET VARIABLE",Guid?Guid->Data1:0);
-          return Done151(SavedRt151.GetVariable(Name,Guid,Attr,Size,Data));
-        }
-        STATIC EFI_STATUS EFIAPI NextVar151(UINTN *Size,CHAR16 *Name,EFI_GUID *Guid){
-          ENTER151("RT NEXT VARIABLE",0);
-          return Done151(SavedRt151.GetNextVariableName(Size,Name,Guid));
-        }
-
         #include <Protocol/DiskIo.h>
         #include <Protocol/SimpleTextIn.h>
         #define REG14(O) (*(volatile UINT32 *)(UINTN)(0xf98a4900U+(O)))
@@ -655,13 +844,19 @@ jobs:
           ENTER151("LOAD IMAGE",N);
           return Done151(Load8Impl(Policy,P,Path,Buf,N,H));
         }
+        STATIC UINTN AuditKey270;
+        STATIC UINT32 AuditMask270 = 0xffffffffU;
+        STATIC BOOLEAN AuditReady270;
         STATIC EFI_STATUS EFIAPI Map8Impl(UINTN *N,EFI_MEMORY_DESCRIPTOR *Map,UINTN *Key,UINTN *Size,UINT32 *Ver){
           Trace8(10,"0A MEMORY MAP",N?*N:0);
           {
             EFI_STATUS R=Saved8.GetMemoryMap(N,Map,Key,Size,Ver);
-            if(!EFI_ERROR(R)&&Map&&Size&&*Size>=sizeof(*Map)){
+            if(R==EFI_SUCCESS&&Key&&N&&Size&&ValidMap270(Map,*N,*Size)){
               UINTN I,Pages=0,RuntimePages=0;
-              for(I=0;I+*Size<=*N;I+=*Size){
+              AuditKey270=*Key;
+              AuditMask270=Audit270(gST,Map,*N,*Size);
+              AuditReady270=TRUE;
+              for(I=0;I<*N;I+=*Size){
                 EFI_MEMORY_DESCRIPTOR *D=(EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map+I);
                 if(D->Type==EfiConventionalMemory)Pages+=(UINTN)D->NumberOfPages;
                 if(D->Type==EfiRuntimeServicesCode)RuntimePages+=(UINTN)D->NumberOfPages;
@@ -676,15 +871,12 @@ jobs:
           ENTER151("GET MEMORY MAP",0);
           return Done151(Map8Impl(N,Map,Key,Size,Ver));
         }
-        STATIC VOID Runtime151(BOOLEAN Install);
         STATIC EFI_STATUS EFIAPI Leave8Impl(EFI_HANDLE H,UINTN Key){
           Trace8(11,"0B EXIT BOOT",Key);
           {
             EFI_STATUS Status;
-            Runtime151(FALSE);
             Draw151(4,"DXE EXIT KEY",Key);
             Status=Saved8.ExitBootServices(H,Key);
-            if(EFI_ERROR(Status))Runtime151(TRUE);
             return Status;
           }
         }
@@ -693,8 +885,12 @@ jobs:
           {
             EFI_STATUS Result=Leave8Impl(H,Key);
             Done151(Result);
-            if(!EFI_ERROR(Result))Draw151(5,"GOP FB BASE",(UINT32)mMode.FrameBufferBase);
-            Draw151(0,EFI_ERROR(Result)?"EBS FAILED":"EBS RETURN OK",Result);
+            if(Result==EFI_SUCCESS){
+              Draw151(1,"RT BAD MASK",AuditReady270 && Key==AuditKey270 ? AuditMask270 : 0xffffffffU);
+              Draw151(5,"GOP FB BASE",(UINT32)mMode.FrameBufferBase);
+              Draw151(8,"MAINOS SECTORS",Reads200);
+            }
+            Draw151(0,Result==EFI_SUCCESS?"V2.7 EBS OK":"EBS FAILED",Result);
             return Result;
           }
         }
@@ -789,21 +985,6 @@ jobs:
           Line("1MS TICKS",(UINTN)GetPerformanceCounter()-Tick);
           return EFI_SUCCESS;
         }
-        STATIC VOID Runtime151(BOOLEAN Install){
-          EFI_RUNTIME_SERVICES *Rt=gST->RuntimeServices;
-          if(!Rt)return;
-          if(Install){
-            CopyMem(&SavedRt151,Rt,sizeof SavedRt151);
-            if(Rt->GetTime)Rt->GetTime=Time151;
-            if(Rt->GetVariable)Rt->GetVariable=Var151;
-            if(Rt->GetNextVariableName)Rt->GetNextVariableName=NextVar151;
-          }else{
-            Rt->GetTime=SavedRt151.GetTime;
-            Rt->GetVariable=SavedRt151.GetVariable;
-            Rt->GetNextVariableName=SavedRt151.GetNextVariableName;
-          }
-          Crc8(&Rt->Hdr);
-        }
         STATIC UINT64 Seq160;
         STATIC EFI_STATUS EFIAPI Count160(UINT64 *Out){
           ENTER151("MONOTONIC",(UINT32)Seq160);
@@ -827,7 +1008,6 @@ jobs:
           return Done151(Saved8.LocateDevicePath(G,P,H));
         }
         STATIC VOID Hook8(VOID){
-          Runtime151(TRUE);
           CopyMem(&Saved8,gBS,sizeof Saved8);
           gBS->CalculateCrc32=Calc160;gBS->GetNextMonotonicCount=Count160;
           gBS->LocateDevicePath=Find160;
@@ -1205,6 +1385,23 @@ jobs:
           if(EFI_ERROR(S))gBS->FreePages(A,1);
           return S;
         }
+        /* The control app comes from the verified FD. No SD executable is started. */
+        STATIC EFI_STATUS LaunchProbe270 (EFI_HANDLE Parent) {
+          STATIC CONST EFI_GUID Id = {0x35201062,0x7e8f,0x459e,{0x9d,0xca,0x32,0xc6,0x2c,0x08,0xfa,0x27}};
+          EFI_HANDLE Child = NULL;
+          VOID *Source = NULL;
+          UINTN Size = 0;
+          EFI_STATUS Status;
+          Status = GetSectionFromAnyFv (&Id, EFI_SECTION_PE32, 0, &Source, &Size);
+          Line ("PROBE SECTION", Status);
+          if (EFI_ERROR (Status)) return Status;
+          Status = gBS->LoadImage (FALSE, Parent, NULL, Source, Size, &Child);
+          FreePool (Source);
+          Line ("PROBE LOAD", Status);
+          if (EFI_ERROR (Status)) return Status;
+          return gBS->StartImage (Child, NULL, NULL);
+        }
+
         STATIC EFI_STATUS Launch8(EFI_HANDLE ParentImage){
           EFI_HANDLE H=NULL,C=NULL,DiskHandle=NULL;
           EFI_LOADED_IMAGE_PROTOCOL *L;
@@ -1214,8 +1411,8 @@ jobs:
           UINTN I,N=4,Z=0;
           CHAR16 *Exit=NULL;
           UINT32 Sig=0;
-          Line("HTC M8 V2.6.0",M[0]);
-          if(M[0]!=0x4d385460||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
+          Line("HTC M8 V2.7.0",M[0]);
+          if(M[0]!=0x4d385470||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
           if(!M[6]||M[6]>=M[7]||M[9]>M[7]-M[6]||M[5]>M[9]||M[10]>0x1ff000)return EFI_VOLUME_CORRUPTED;
           for(I=0;I<(M[10]?3U:2U);I++){
             UINT32 Sum=~0U;UINTN J,K;
@@ -1249,10 +1446,7 @@ jobs:
           if(EFI_ERROR(S)||Sig!=0x66676572)return EFI_VOLUME_CORRUPTED;
           if(M[13]){
             EFI_TIME T;
-            UINT64 Start,End,Hz=GetPerformanceCounterProperties(&Start,&End);
-            if(Hz==0||Hz>0xffffffffU||Start>=End)return EFI_DEVICE_ERROR;
-            EpochTicks152=GetPerformanceCounter();Hz152=(UINT32)Hz;
-            S=Clock152(&T,NULL);Line("UTC TEST",S);if(EFI_ERROR(S))return S;
+            S=gST->RuntimeServices->GetTime(&T,NULL);Line("UTC TEST",S);if(EFI_ERROR(S))return S;
           }
           S=Prepare8();if(EFI_ERROR(S))return S;
           CheckSd14();
@@ -1271,6 +1465,10 @@ jobs:
             R->Close(R);
             Draw151(7,"ESP FILES",Mask);if(Errors)Draw151(7,"PROBE ERRORS",Errors);
           }
+          if(M[14]==3){
+            if(!Use210)return EFI_VOLUME_CORRUPTED;
+            return LaunchProbe270(ParentImage);
+          }
           if(M[14]>2 || (M[14]==2 && (!Use210 || M[10]!=770648U || M[11]!=0x4b1bc8d7U)))return EFI_VOLUME_CORRUPTED;
           Path=FileDevicePath(H,M[14]==2?L"\\Windows\\Boot\\EFI\\BOOTMGFW.EFI":M[14]?L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi":L"\\EFI\\BOOT\\BOOTARM.EFI");
           if(!Path)return EFI_OUT_OF_RESOURCES;
@@ -1288,7 +1486,7 @@ jobs:
           Band(6,0x07ff);Opens=Miss=BcdReads=0;Base13=(UINTN)L->ImageBase;Size13=(UINTN)L->ImageSize;LastPath[0]=0;Missing=Miss=0;Row=760;Hook8();
           for(I=740*1080;I<1920*1080;I++)mFb[I]=0;
           Reads14=0;Keys14=0;Active15=TRUE;
-          Field15(0,M[14]==2?"V2.6 WIN EFI":M[14]?"V2.6 BOOTMGFW":"V2.6 BOOTARM",Base13,TRUE);
+          Field15(0,M[14]==2?"V2.7 WIN EFI":M[14]?"V2.7 BOOTMGFW":"V2.7 BOOTARM",Base13,TRUE);
           Field15(4,"SD LIVE",Live14,TRUE);Field15(5,"SD LIVE READS",0,TRUE);
           Field15(6,"BLOCK SECTORS",0,TRUE);Field15(7,"LAST ABS LBA",0,TRUE);
           Field15(8,"SD ERROR",Error14,TRUE);Field15(9,"BCD FILE READS",0,TRUE);
@@ -1296,12 +1494,12 @@ jobs:
           Field15(12,"FILE OPENS",0,TRUE);Field15(13,"KEY POLLS",0,TRUE);
           Field15(14,"KEY SENT",0,TRUE);Field15(15,"WAIT CALLS",0,TRUE);
           Field15(16,"TIMER CALLS",0,TRUE);Field15(17,"TIMER STATUS",0,TRUE);
-          Field15(20,Hz152?"UTC READY":"NO HOST TIME",M[13],TRUE);
+          Field15(20,M[13]?"UTC READY":"NO HOST TIME",M[13],TRUE);
           Draw151(0,"START IMAGE",0);Draw151(1,"ARG",0);Draw151(2,"IMAGE BASE",Base13);
           Draw151(3,"PENDING",0);Draw151(4,"SD LIVE",Live14);
           S=gBS->StartImage(C,&Z,&Exit);
           Active15=FALSE;Row=760;
-          Runtime151(FALSE);CopyMem(gBS,&Saved8,sizeof Saved8);
+          CopyMem(gBS,&Saved8,sizeof Saved8);
           Line("BCD SECTORS",Bcd15);Line("LAST ABS LBA",LastLba15);Line("KEY SENT",Key15);
           Line("SD READS",Reads14);Line("SD ERROR",Error14);Line("KEY READS",Keys14);
           Line("LAST SERVICE",Last8);Line("CALL COUNT",Calls8);
@@ -1368,14 +1566,16 @@ jobs:
           BASE_NAME = M8Gop
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa03
           MODULE_TYPE = DXE_DRIVER
-          VERSION_STRING = 2.6.0
+          VERSION_STRING = 2.7.0
           ENTRY_POINT = M8GopEntry
         [Sources]
           Gop.c
+          RuntimeAudit.h
         [Packages]
           MdePkg/MdePkg.dec
         [LibraryClasses]
           DevicePathLib
+          DxeServicesLib
           BaseLib
           BaseMemoryLib
           MemoryAllocationLib
@@ -1575,7 +1775,7 @@ jobs:
         [Defines]
           PLATFORM_NAME = HTC_M8_UEFI
           PLATFORM_GUID = 35201062-7e8f-459e-9dca-32c62c08fa04
-          PLATFORM_VERSION = 2.6.0
+          PLATFORM_VERSION = 2.7.0
           DSC_SPECIFICATION = 0x00010005
           OUTPUT_DIRECTORY = Build/M8
           SUPPORTED_ARCHITECTURES = ARM
@@ -1609,6 +1809,7 @@ jobs:
           DxeServicesTableLib|MdePkg/Library/DxeServicesTableLib/DxeServicesTableLib.inf
           DxeServicesLib|MdePkg/Library/DxeServicesLib/DxeServicesLib.inf
           DevicePathLib|MdePkg/Library/UefiDevicePathLib/UefiDevicePathLib.inf
+          UefiApplicationEntryPoint|MdePkg/Library/UefiApplicationEntryPoint/UefiApplicationEntryPoint.inf
           UefiDriverEntryPoint|MdePkg/Library/UefiDriverEntryPoint/UefiDriverEntryPoint.inf
           DxeCoreEntryPoint|MdePkg/Library/DxeCoreEntryPoint/DxeCoreEntryPoint.inf
           DebugAgentLib|MdeModulePkg/Library/DebugAgentLibNull/DebugAgentLibNull.inf
@@ -1655,6 +1856,7 @@ jobs:
           MdeModulePkg/Core/Dxe/DxeMain.inf
           MdeModulePkg/Core/RuntimeDxe/RuntimeDxe.inf
           M8Pkg/Gop/M8Clock.inf
+          M8Pkg/Gop/M8Probe.inf
           M8Pkg/Gop/M8Gop.inf
         M8_SOURCE_EOF
         cat > edk2/M8Pkg/M8.fdf <<'M8_SOURCE_EOF'
@@ -1695,6 +1897,7 @@ jobs:
           INF MdeModulePkg/Core/Dxe/DxeMain.inf
           INF MdeModulePkg/Core/RuntimeDxe/RuntimeDxe.inf
           INF M8Pkg/Gop/M8Clock.inf
+          INF M8Pkg/Gop/M8Probe.inf
           INF M8Pkg/Gop/M8Gop.inf
 
         !include ArmVirtPkg/ArmVirtRules.fdf.inc
@@ -1906,13 +2109,19 @@ jobs:
         python3 - <<'M8PE'
         from pathlib import Path
         import struct
-        for name in ('DxeCore', 'RuntimeDxe', 'M8Clock', 'M8Gop'):
+        for name in ('DxeCore', 'RuntimeDxe', 'M8Clock', 'M8Gop', 'M8Probe'):
             p = Path('edk2/Build/M8/RELEASE_GCC5/ARM') / (name + '.efi')
             b = p.read_bytes()
             pe, = struct.unpack_from('<I', b, 0x3c)
             assert b[pe:pe+4] == bytes([80,69,0,0])
             machine, = struct.unpack_from('<H', b, pe+4)
             assert machine in (0x1c0, 0x1c2, 0x1c4), hex(machine)
+            if name=='M8Probe':
+                import uuid
+                assert struct.unpack_from('<H', b, pe+92)[0] == 10
+                fd=Path('output/M8_UEFI.fd').read_bytes()
+                guid=uuid.UUID('35201062-7e8f-459e-9dca-32c62c08fa27').bytes_le
+                assert any(fd[i:i+16]==guid and fd[i+18]==9 for i in range(0x1000,len(fd)-24,8))
             print(name, 'ARM PE machine:', hex(machine))
         M8PE
     - name: Download LK2nd 0.16.0
@@ -3351,7 +3560,7 @@ jobs:
       shell: bash
       run: |
         cat > m8_handoff.c <<'M8_SOURCE_EOF'
-        /* HTC M8 V2.6.0-dev: only a RAM handoff; nothing is written to storage. */
+        /* HTC M8 V2.7.0-dev: only a RAM handoff; nothing is written to storage. */
         #define M8_RAM_START 0x14000000U
         #define M8_RAM_END   0x18000000U
         #define M8_FD_BYTES  0x00200000U
@@ -3634,7 +3843,7 @@ jobs:
             bio_close(sddev);
             if(err){fastboot_fail(err);return 0;}
             meta[12]=m8_sd_base;m8_print_register("SDHC handoff",meta[12]);
-            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385460;
+            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385470;
             arch_clean_invalidate_cache_range(0x14200000,0xf00000);
             m8_print_register("BOOTMGFW CRC32",meta[11]);
             if(meta[10])fastboot_info(meta[10]==len&&!memcmp(dst,(void *)0x14f00000,len)?"EFI files identical":"EFI files differ");
@@ -3658,7 +3867,7 @@ jobs:
         static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
         {
             struct fbcon_config *fb = fbcon_display();
-            fastboot_info("HTC M8 UEFI V2.6.0-dev / RAM-only");
+            fastboot_info("HTC M8 UEFI V2.7.0-dev / RAM-only");
             fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
             fastboot_info("DXE RAM: 0x14000000..0x33ffffff");
             fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
@@ -3685,7 +3894,7 @@ jobs:
             if(n<946684800U||n>4102444799U)return 0;
             *out=n;return 1;
         }
-        static unsigned select_ms,blt240;
+        static unsigned select_ms,blt240,probe270;
         static void cmd_oem_m8_start(const char *arg, void *data, unsigned sz)
         {
             unsigned int start = (unsigned int)data,utc;
@@ -3706,7 +3915,7 @@ jobs:
                 start > 0xffffffffU - sz ||
                 (start < M8_RAM_END && start + sz > M8_RAM_START) ||
                 !m8_identity_range(start, start + sz)) {
-                fastboot_fail("Stage the exact V2.6.0-dev FD first"); return;
+                fastboot_fail("Stage the exact V2.7.0-dev FD first"); return;
             }
             if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
                 memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
@@ -3715,9 +3924,9 @@ jobs:
             }
             if(!m8sd())return;
             if(select_ms&&!((unsigned *)0x14200000)[10]){fastboot_fail("bootmgfw.efi missing");return;}
-            ((unsigned *)0x14200000)[14]=alt260?2U:select_ms;
+            ((unsigned *)0x14200000)[14]=probe270?3U:alt260?2U:select_ms;
             ((unsigned *)0x14200000)[15]=blt240;
-            fastboot_info(alt260?"Starting Windows/Boot/EFI/BOOTMGFW.EFI":select_ms?"Starting bootmgfw.efi":"Starting BOOTARM.EFI");
+            fastboot_info(probe270?"Starting M8 runtime probe (no Windows)":alt260?"Starting Windows/Boot/EFI/BOOTMGFW.EFI":select_ms?"Starting bootmgfw.efi":"Starting BOOTARM.EFI");
             ((unsigned *)0x14200000)[13]=utc;
             arch_clean_invalidate_cache_range(0x14200000,64);
             m8_print_register("Host UTC epoch",utc);
@@ -3753,6 +3962,11 @@ jobs:
             cmd_oem_m8_start(arg,data,sz);
             alt260=0;
         }
+        static void cmd_m8probe(const char *arg,void *data,unsigned sz){
+            probe270=1;
+            cmd_oem_m8_start(arg,data,sz);
+            probe270=0;
+        }
         static void cmd_m8blt(const char *arg,void *data,unsigned sz){
             blt240=1;
             cmd_oem_m8_start(arg,data,sz);
@@ -3770,12 +3984,12 @@ jobs:
         s=s.replace('#include <app.h>','#include <app.h>\n#include <smem.h>',1)
         marker='{"boot", cmd_boot},'
         assert marker in s
-        s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-efi",cmd_m8efi},{"oem m8-blt", cmd_m8blt},{"oem m8-ms", cmd_m8_ms},{"oem m8-start", cmd_oem_m8_start},',1)
+        s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-probe",cmd_m8probe},{"oem m8-efi",cmd_m8efi},{"oem m8-blt", cmd_m8blt},{"oem m8-ms", cmd_m8_ms},{"oem m8-start", cmd_oem_m8_start},',1)
         s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
-        s=s.replace('Version: V0.2.2','Version: V2.6.0-dev')
+        s=s.replace('Version: V0.2.2','Version: V2.7.0-dev')
         p.write_text(s)
         M8PY
-    - name: Compile LK2nd V2.6.0-dev
+    - name: Compile LK2nd V2.7.0-dev
       shell: bash
       run: |
         cd lk2nd
@@ -4187,12 +4401,13 @@ jobs:
             build(Path.home()/'Downloads'/'M8-Lumia-v2')
         SRC170
         cat > output/README.txt <<'M8EOF'
-        HTC One M8 UEFI • V2.6.0-dev
+        HTC One M8 UEFI • V2.7.0-dev
         Experimental / ARM32 / m8_ul 0P6B11000
         Hardware validation pending. Full Windows boot has not been demonstrated.
 
         Use a trusted, prepared RM-1045 microSD and one phone in HTC FASTBOOT USB.
         Check the files with shasum -a 256 -c SHA256SUMS.txt. Choose ONE command per boot.
+          bash m8.sh probe       standalone EFI handoff test, no Windows
           bash m8.sh efi         Windows/Boot/EFI/BOOTMGFW.EFI from the ESP
           bash m8.sh lumia       EFI/BOOT/BOOTARM.EFI with RGB565
           bash m8.sh lumia-blt   EFI/BOOT/BOOTARM.EFI with BLT only
@@ -4206,6 +4421,17 @@ jobs:
         from EBS RETURN OK. Take a full screen photo, including both top bands.
         Blue/yellow/green on the first row indicate SetVirtualAddressMap stages.
         White/yellow/magenta on the second row indicate exit, clock, variable calls.
+        A red mark below the two rows indicates a reset request if visible.
+        No PMIC reset is implemented. Restart manually after a diagnostic stop.
+        RT BAD MASK is computed from the last matching boot memory map. Zero means all
+        14 service entry points and 4 table pointers have matched runtime descriptors.
+        FFFFFFFF means the map is unavailable. This check cannot confirm kernel entry.
+
+        Run probe first. It uses the same trusted card preflight and an embedded app.
+        It intentionally stops at PROBE PASS or PROBE STOP. The stop code is the row
+        index in hex, counted from zero. 8000000E for a missing test variable is expected.
+        The probe uses an identity virtual map. Windows supplies its own mapping.
+        Restart in HTC FASTBOOT USB for a separate Windows test with bash m8.sh efi.
         Missing markers are inconclusive. No persistent UEFI variables or RTC writes.
 
         Project, setup and version history
@@ -4222,12 +4448,13 @@ jobs:
         cd "$(dirname "$0")"
         case "${1:-}" in
          prepare) exec python3 prepare200.py ;;
+         probe) mode=m8-probe ;;
          efi) mode=m8-efi ;;
          lumia-blt) mode=m8-blt ;;
          lumia) mode=m8-start ;;
          ms) mode=m8-ms ;;
          arm) mode=m8-start ;;
-         *) echo "Trusted SD only. Use bash m8.sh efi, lumia, lumia-blt, arm, ms or prepare"; exit 2 ;;
+         *) echo "Trusted SD only. Use bash m8.sh probe, efi, lumia, lumia-blt, arm, ms or prepare"; exit 2 ;;
         esac
         shasum -a 256 -c SHA256SUMS.txt
         one_device() {
@@ -4255,12 +4482,12 @@ jobs:
         fb oem display-auto-refresh
         info=$(fb oem m8-info 2>&1) || { echo "$info"; exit 1; }
         echo "$info"
-        for flag in "V2.6.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
+        for flag in "V2.7.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
           echo "$info" | grep -Fq "$flag" || exit 1
         done
         sd=$(fb oem m8-sd 2>&1) || { echo "$sd"; exit 1; }
         echo "$sd"
-        if [ "$1" = efi ] || [ "$1" = lumia ] || [ "$1" = lumia-blt ]; then
+        if [ "$1" = probe ] || [ "$1" = efi ] || [ "$1" = lumia ] || [ "$1" = lumia-blt ]; then
           echo "$sd" | grep -Fq "RM1045 layout OK" || exit 1
         fi
         fb stage M8_UEFI.fd
@@ -4292,14 +4519,14 @@ jobs:
           "-s M8 getvar modelid") if [ "$SCENARIO" = wrong ]; then echo "modelid: OTHER"; else echo "(bootloader) modelid: 0P6B11000"; fi ;;
           "-s M8 boot lk2nd.img") touch "$TEST_ROOT/booted" ;;
           "-s NEW getvar product") echo "product: LK2ND_MSM8974" ;;
-          "-s NEW oem m8-info") echo "V2.6.0-dev RAM arena: PASS Framebuffer: PASS Auto refresh: PASS" ;;
+          "-s NEW oem m8-info") echo "V2.7.0-dev RAM arena: PASS Framebuffer: PASS Auto refresh: PASS" ;;
           "-s NEW oem m8-sd") if [ "$SCENARIO" != card ]; then echo "RM1045 layout OK"; fi ;;
           "-s NEW oem display-auto-refresh"|"-s NEW stage M8_UEFI.fd"|"-s NEW oem m8-"*) exit 0 ;;
           *) exit 44 ;;
         esac''')]:
                 (p/name).write_text('#!/bin/bash\n'+script)
                 (p/name).chmod(0o755)
-            for mode,cmd,case in [('efi','efi',''),('lumia','start',''),('lumia-blt','blt',''),('efi','','many'),('efi','','wrong'),('efi','','card')]:
+            for mode,cmd,case in [('probe','probe',''),('probe','','card'),('probe','','many'),('probe','','wrong'),('efi','efi',''),('lumia','start',''),('lumia-blt','blt',''),('efi','','many'),('efi','','wrong'),('efi','','card')]:
                 for f in (p/'booted',p/'log'):
                     if f.exists(): f.unlink()
                 env=dict(os.environ,PATH=tmp+':'+os.environ['PATH'],SCENARIO=case,TEST_ROOT=tmp)
@@ -4313,9 +4540,9 @@ jobs:
                     assert not r.returncode and 'oem m8-'+cmd+' CONFIRM' in log, (mode,r.returncode,r.stdout,log)
                 print(mode,case or 'normal','OK')
         TEST
-    - name: Upload V2.6.0-dev native prototype
+    - name: Upload V2.7.0-dev native prototype
       uses: actions/upload-artifact@v4
       with:
-        name: HTC-M8-UEFI-V2.6.0-dev
+        name: HTC-M8-UEFI-V2.7.0-dev
         path: output/
         if-no-files-found: error
