@@ -1,4 +1,4 @@
-name: HTC M8 UEFI V3.2.0-dev
+name: HTC M8 UEFI V3.3.0-dev
 'on':
   workflow_dispatch: {}
   push:
@@ -238,7 +238,7 @@ jobs:
           EFI_GUID Guid = {0x35201062,0x7e8f,0x459e,{0x9d,0xca,0x32,0xc6,0x2c,0x08,0xfa,0x27}};
           volatile UINT16 *Fb = (volatile UINT16 *)(UINTN)M8_FB;
           for (I = 0; I < M8_WIDTH * M8_HEIGHT; ++I) Fb[I] = 0;
-          Paint (0, "M8 V3.2 RT PROBE", 0x320, 0xffff);
+          Paint (0, "M8 V3.3 RT PROBE", 0x330, 0xffff);
           Paint (1, "NO WINDOWS / ID MAP", 0, 0xffff);
           for (Try = 0; Try < 3; ++Try) {
             Bytes = sizeof (Storage);
@@ -281,7 +281,7 @@ jobs:
           BASE_NAME = M8Probe
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa27
           MODULE_TYPE = UEFI_APPLICATION
-          VERSION_STRING = 3.2.0
+          VERSION_STRING = 3.3.0
           ENTRY_POINT = UefiMain
         [Sources]
           Probe.c
@@ -468,7 +468,7 @@ jobs:
           R->GetVariable=Read250;R->GetNextVariableName=Next250;R->SetVariable=Set250;R->QueryVariableInfo=Info250;
           R->GetNextHighMonotonicCount=High270;R->ResetSystem=Reset270;
           R->UpdateCapsule=Update270;R->QueryCapsuleCapabilities=Query270;
-          St->FirmwareVendor=Vendor270;St->FirmwareRevision=0x00030200U;
+          St->FirmwareVendor=Vendor270;St->FirmwareRevision=0x00030300U;
           St->Hdr.CRC32=0;
           S=gBS->CalculateCrc32(St,St->Hdr.HeaderSize,&Crc);
           if(EFI_ERROR(S))goto Restore;
@@ -490,7 +490,7 @@ jobs:
           BASE_NAME = M8Clock
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa25
           MODULE_TYPE = DXE_RUNTIME_DRIVER
-          VERSION_STRING = 3.2.0
+          VERSION_STRING = 3.3.0
           ENTRY_POINT = M8ClockEntry
         [Sources]
           Clock.c
@@ -955,7 +955,7 @@ jobs:
               Draw151(5,"GOP FB BASE",(UINT32)mMode.FrameBufferBase);
               Draw151(8,"MAINOS SECTORS",Reads200);
             }
-            Draw151(0,Result==EFI_SUCCESS?"V3.2 EBS OK":"EBS FAILED",Result);
+            Draw151(0,Result==EFI_SUCCESS?"V3.3 EBS OK":"EBS FAILED",Result);
             return Result;
           }
         }
@@ -1104,10 +1104,24 @@ jobs:
         }
         STATIC UINT32 Overlay310,Hits310,Step320,Rel320,FsHits320;
         STATIC BOOLEAN Lookup320;
-        STATIC UINT8 Sector310[512];
+        STATIC UINT8 Sector310[512],Tail330[512];
+        STATIC UINT32 Spill330,Link330,Free330,FatBase330,FatSize330,Copies330;
+        STATIC VOID Patch330(UINT8 *B,UINT32 C,UINT32 V){
+          UINT8 *P=B+4*(C&127);
+          P[0]=(UINT8)V;P[1]=(UINT8)(V>>8);P[2]=(UINT8)(V>>16);P[3]=(P[3]&0xf0)|((V>>24)&15);
+        }
         STATIC VOID View310(UINT32 L,VOID *B){
-          if(Overlay310&&L==Overlay310){
-            CopyMem(B,Sector310,512);
+          UINT32 I;
+          if(!Overlay310)return;
+          if(Free330){
+            for(I=0;I<Copies330;I++){
+              UINT32 F=FatBase330+I*FatSize330;
+              if(L==F+(Link330>>7))Patch330(B,Link330,Free330);
+              if(L==F+(Free330>>7))Patch330(B,Free330,0x0fffffff);
+            }
+          }
+          if(L==Overlay310||(Spill330&&L==Spill330)){
+            CopyMem(B,L==Overlay310?Sector310:Tail330,512);
             if(Active15){
               if(Lookup320){FsHits320++;Field15(12,"FAT FS READS",FsHits320,TRUE);}
               else {Hits310++;Field15(11,"FAT RAW READS",Hits310,TRUE);}
@@ -1249,13 +1263,39 @@ jobs:
           }
           return Dir>=0xffffff8?EFI_NOT_FOUND:EFI_DEVICE_ERROR;
         }
-        /* One volatile FAT directory sector. No allocation and no media writes. */
+        /* Only the returned buffers change. Extend the virtual chain on EOC. */
+        STATIC EFI_STATUS Extend330(UINTN D,UINTN *L){
+          UINT8 B[512];
+          UINTN I,K,C=0,F,Last;
+          Step320=8;
+          if(!Fetch14(0,B))return EFI_DEVICE_ERROR;
+          Copies330=B[16];FatSize330=U32p(B+36);FatBase330=M[6]+Fat14;
+          if(!Copies330||Copies330>2||!FatSize330||FatSize330!=(Data14-Fat14)/Copies330||
+             (U16p(B+40)&128))return EFI_UNSUPPORTED;
+          for(F=0;F<FatSize330&&F<1024&&!C;F++){
+            if(!Fetch14(Fat14+F,B))return EFI_DEVICE_ERROR;
+            for(K=0;K<128;K++){
+              UINTN X=F*128+K;
+              if(Valid14(X)&&X!=D&&X!=Root14&&!(U32p(B+4*K)&0x0fffffff)){C=X;break;}
+            }
+          }
+          if(!C)return EFI_VOLUME_FULL;
+          for(I=0;I<Copies330;I++){
+            Last=Fat14+I*FatSize330;
+            if(!Fetch14(Last+(D>>7),B))return EFI_DEVICE_ERROR;
+            if((U32p(B+4*(D&127))&0x0fffffff)<0x0ffffff8)return EFI_VOLUME_CORRUPTED;
+            if(!Fetch14(Last+(C>>7),B))return EFI_DEVICE_ERROR;
+            if(U32p(B+4*(C&127))&0x0fffffff)return EFI_VOLUME_CORRUPTED;
+          }
+          Link330=D;Free330=C;*L=Data14+(C-2)*Sp14;
+          return EFI_SUCCESS;
+        }
         STATIC EFI_STATUS Build310(VOID){
           STATIC CONST UINT8 Off[]={1,3,5,7,9,14,16,18,20,22,24,28,30};
           STATIC CHAR16 *Dirs[]={L"Windows",L"System32",L"Boot"};
           STATIC CHAR16 Name[]=L"FirstBootPostFlash.Done";
           STATIC CHAR8 Alias[]="FIRSTB~9DON";
-          UINTN D=Root14,C,N,I,J,K,L,T=0,Guard;
+          UINTN D=Root14,C,N,I,J,K,L,T=0,Guard,Start,Next,Dest;
           BOOLEAN Folder;
           EFI_STATUS S;
           UINT8 *P;
@@ -1270,32 +1310,51 @@ jobs:
           if(S!=EFI_NOT_FOUND)return EFI_ERROR(S)?S:EFI_ALREADY_STARTED;
           Step320=5;S=Find14(D,L"FIRSTB~9.DON",&C,&N,&Folder);
           if(S!=EFI_NOT_FOUND)return EFI_ERROR(S)?S:EFI_ALREADY_STARTED;
-          Step320=6;for(K=0;K<11;K++)T=(((T&1)<<7)+(T>>1)+Alias[K])&255;
-          for(Guard=0;Guard<1024&&Valid14(D);Guard++,D=Next14(D)){
+          Start=D;Spill330=Free330=Link330=0;Step320=6;for(K=0;K<11;K++)T=(((T&1)<<7)+(T>>1)+Alias[K])&255;
+          for(Guard=0;Guard<1024&&Valid14(D);Guard++){
             for(I=0;I<Sp14;I++){
               L=Data14+(D-2)*Sp14+I;
               if(!Fetch14(L,Sector310))return EFI_DEVICE_ERROR;
-              for(J=0;J<512;J+=32){
-                if(Sector310[J])continue;
-                if(J>384)return EFI_VOLUME_FULL;
-                P=Sector310+J;ZeroMem(P,128);
-                for(N=2;N;N--,P+=32){
-                  P[0]=N==2?0x42:1;P[11]=15;P[13]=(UINT8)T;
-                  for(K=0;K<13;K++){
-                    UINTN X=(N-1)*13+K;
-                    UINT16 V=X<sizeof(Name)/sizeof(CHAR16)?Name[X]:0xffff;
-                    P[Off[K]]=(UINT8)V;P[Off[K]+1]=(UINT8)(V>>8);
-                  }
+              for(J=0;J<512&&Sector310[J];J+=32){}
+              if(J==512&&I+1<Sp14)continue;
+              if(J<=384){P=Sector310+J;goto Fill;}
+              if(I+1<Sp14)Dest=L+1;
+              else{
+                Next=Next14(D);
+                if(Valid14(Next)){
+                  if(Next==D||Next==Start)return EFI_VOLUME_CORRUPTED;
+                  if(J==512){D=Next;break;}
+                  Dest=Data14+(Next-2)*Sp14;
+                }else{
+                  if(Next<0xffffff8)return EFI_VOLUME_CORRUPTED;
+                  S=Extend330(D,&Dest);if(EFI_ERROR(S))return S;
                 }
-                CopyMem(P,Alias,11);P[11]=0x20;P[24]=0x21;P[25]=0x58;
-                Step320=7;Overlay310=M[6]+L;
-                S=Find14(D,Name,&C,&N,&Folder);
-                if(EFI_ERROR(S)||Folder||C||N){Overlay310=0;return EFI_VOLUME_CORRUPTED;}
-                return EFI_SUCCESS;
               }
+              if(J==512){L=Dest;P=Sector310;ZeroMem(P,512);}
+              else{
+                /* Deleted slots keep enumeration going into the next sector. */
+                for(;J<512;J+=32){ZeroMem(Sector310+J,32);Sector310[J]=229;}
+                Spill330=M[6]+Dest;P=Tail330;ZeroMem(P,512);
+              }
+              goto Fill;
             }
           }
-          return EFI_VOLUME_FULL;
+          return EFI_VOLUME_CORRUPTED;
+        Fill:
+          ZeroMem(P,128);
+          for(N=2;N;N--,P+=32){
+            P[0]=N==2?0x42:1;P[11]=15;P[13]=(UINT8)T;
+            for(K=0;K<13;K++){
+              UINTN X=(N-1)*13+K;
+              UINT16 V=X<sizeof(Name)/sizeof(CHAR16)?Name[X]:0xffff;
+              P[Off[K]]=(UINT8)V;P[Off[K]+1]=(UINT8)(V>>8);
+            }
+          }
+          CopyMem(P,Alias,11);P[11]=0x20;P[24]=0x21;P[25]=0x58;
+          Step320=7;Overlay310=M[6]+L;
+          S=Find14(Start,Name,&C,&N,&Folder);
+          if(EFI_ERROR(S)||Folder||C||N){Overlay310=Spill330=Free330=0;return EFI_VOLUME_CORRUPTED;}
+          return EFI_SUCCESS;
         }
         STATIC EFI_STATUS Extra14(FILE8 *From,CHAR16 *Path,EFI_FILE_PROTOCOL **Out){
           CHAR16 Name[256];UINTN D=Root14,N=0,I,K,Chain[4],Depth=0,Id=From->Id;
@@ -1645,8 +1704,8 @@ jobs:
           UINTN I,N=4,Z=0;
           CHAR16 *Exit=NULL;
           UINT32 Sig=0;
-          Line("HTC M8 V3.2.0",M[0]);
-          if(M[0]!=0x4d385520||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
+          Line("HTC M8 V3.3.0",M[0]);
+          if(M[0]!=0x4d385530||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
           if(!M[6]||M[6]>=M[7]||M[9]>M[7]-M[6]||M[5]>M[9]||M[10]>0x1ff000)return EFI_VOLUME_CORRUPTED;
           for(I=0;I<(M[10]?3U:2U);I++){
             UINT32 Sum=~0U;UINTN J,K;
@@ -1727,7 +1786,7 @@ jobs:
           Band(6,0x07ff);Opens=Miss=BcdReads=0;Base13=(UINTN)L->ImageBase;Size13=(UINTN)L->ImageSize;LastPath[0]=0;Missing=Miss=0;Row=760;Hook8();
           for(I=740*1080;I<1920*1080;I++)mFb[I]=0;
           Reads14=0;Keys14=0;Active15=TRUE;
-          Field15(0,M[15]==12?"V3.2 FAT VIEW":M[15]==6?"V3.2 UP RESUME":M[15]==4?"V3.2 UP TEST":M[14]==2?"V3.2 WIN EFI":M[14]?"V3.2 BOOTMGFW":"V3.2 BOOTARM",Base13,TRUE);
+          Field15(0,M[15]==12?"V3.3 FAT VIEW":M[15]==6?"V3.3 UP RESUME":M[15]==4?"V3.3 UP TEST":M[14]==2?"V3.3 WIN EFI":M[14]?"V3.3 BOOTMGFW":"V3.3 BOOTARM",Base13,TRUE);
           Field15(4,"SD LIVE",Live14,TRUE);Field15(5,"SD LIVE READS",0,TRUE);
           Field15(6,"BLOCK SECTORS",0,TRUE);Field15(7,"LAST ABS LBA",0,TRUE);
           Field15(8,"SD ERROR",Error14,TRUE);Field15(9,"BCD FILE READS",0,TRUE);
@@ -1737,7 +1796,7 @@ jobs:
           Field15(16,"TIMER CALLS",0,TRUE);Field15(17,"TIMER STATUS",0,TRUE);
           if(Overlay310){
             Field15(11,"FAT RAW READS",0,TRUE);Field15(12,"FAT FS READS",0,TRUE);
-            Field15(15,"VIEW ABS LBA",Overlay310,TRUE);
+            Field15(15,Free330?"RAM FAT CLUSTER":Spill330?"SPILL ABS LBA":"VIEW ABS LBA",Free330?Free330:Spill330?Spill330:Overlay310,TRUE);
           }
           Field15(20,M[13]?"UTC READY":"NO HOST TIME",M[13],TRUE);
           Draw151(0,"START IMAGE",0);Draw151(1,"ARG",0);Draw151(2,"IMAGE BASE",Base13);
@@ -1811,7 +1870,7 @@ jobs:
           BASE_NAME = M8Gop
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa03
           MODULE_TYPE = DXE_DRIVER
-          VERSION_STRING = 3.2.0
+          VERSION_STRING = 3.3.0
           ENTRY_POINT = M8GopEntry
         [Sources]
           Gop.c
@@ -2020,7 +2079,7 @@ jobs:
         [Defines]
           PLATFORM_NAME = HTC_M8_UEFI
           PLATFORM_GUID = 35201062-7e8f-459e-9dca-32c62c08fa04
-          PLATFORM_VERSION = 3.2.0
+          PLATFORM_VERSION = 3.3.0
           DSC_SPECIFICATION = 0x00010005
           OUTPUT_DIRECTORY = Build/M8
           SUPPORTED_ARCHITECTURES = ARM
@@ -3805,7 +3864,7 @@ jobs:
       shell: bash
       run: |
         cat > m8_handoff.c <<'M8_SOURCE_EOF'
-        /* HTC M8 V3.2.0-dev: only a RAM handoff; nothing is written to storage. */
+        /* HTC M8 V3.3.0-dev: only a RAM handoff; nothing is written to storage. */
         #define M8_RAM_START 0x14000000U
         #define M8_RAM_END   0x18000000U
         #define M8_FD_BYTES  0x00200000U
@@ -4088,7 +4147,7 @@ jobs:
             bio_close(sddev);
             if(err){fastboot_fail(err);return 0;}
             meta[12]=m8_sd_base;m8_print_register("SDHC handoff",meta[12]);
-            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385520;
+            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385530;
             arch_clean_invalidate_cache_range(0x14200000,0xf00000);
             m8_print_register("BOOTMGFW CRC32",meta[11]);
             if(meta[10])fastboot_info(meta[10]==len&&!memcmp(dst,(void *)0x14f00000,len)?"EFI files identical":"EFI files differ");
@@ -4112,7 +4171,7 @@ jobs:
         static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
         {
             struct fbcon_config *fb = fbcon_display();
-            fastboot_info("HTC M8 UEFI V3.2.0-dev / RAM-only");
+            fastboot_info("HTC M8 UEFI V3.3.0-dev / RAM-only");
             fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
             fastboot_info("DXE RAM: 0x14000000..0x33ffffff");
             fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
@@ -4160,7 +4219,7 @@ jobs:
                 start > 0xffffffffU - sz ||
                 (start < M8_RAM_END && start + sz > M8_RAM_START) ||
                 !m8_identity_range(start, start + sz)) {
-                fastboot_fail("Stage the exact V3.2.0-dev FD first"); return;
+                fastboot_fail("Stage the exact V3.3.0-dev FD first"); return;
             }
             if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
                 memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
@@ -4247,10 +4306,10 @@ jobs:
         assert marker in s
         s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-probe",cmd_m8probe},{"oem m8-view",cmd_m8view},{"oem m8-next",cmd_m8next},{"oem m8-up",cmd_m8up},{"oem m8-resume",cmd_m8resume},{"oem m8-efi",cmd_m8efi},{"oem m8-blt", cmd_m8blt},{"oem m8-ms", cmd_m8_ms},{"oem m8-start", cmd_oem_m8_start},',1)
         s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
-        s=s.replace('Version: V0.2.2','Version: V3.2.0-dev')
+        s=s.replace('Version: V0.2.2','Version: V3.3.0-dev')
         p.write_text(s)
         M8PY
-    - name: Compile LK2nd V3.2.0-dev
+    - name: Compile LK2nd V3.3.0-dev
       shell: bash
       run: |
         cd lk2nd
@@ -4662,7 +4721,7 @@ jobs:
             build(Path.home()/'Downloads'/'M8-Lumia-v2')
         SRC170
         cat > output/README.txt <<'M8EOF'
-        HTC One M8 UEFI • V3.2.0-dev
+        HTC One M8 UEFI • V3.3.0-dev
         Experimental / ARM32 / m8_ul 0P6B11000
         Hardware validation pending. Full Windows boot has not been demonstrated.
 
@@ -4693,9 +4752,9 @@ jobs:
         mode writes the physical card or changes a real marker. Only lumia-view changes the sector view in RAM.
         After a V3.0 UP TEST reset, compare lumia-next and lumia-view separately.
         Both simulate an empty Done file. No first-boot state is restored.
-        The view requires the existing Boot folder and four directory slots in
-        one sector. On FAT VIEW INIT failure photograph FAT STEP and FAT REL LBA.
-        V3.2 checks SDCC2 before reading uncached directory sectors.
+        The Boot folder must exist. Directory overflow uses a following sector or
+        a free cluster linked in the read-only RAM view only. On FAT VIEW INIT failure photograph FAT STEP and FAT REL LBA.
+        V3.3 checks SDCC2 before reading uncached directory sectors.
         FAT RAW READS counts overlay hits outside the internal FAT lookup.
         FAT FS READS counts internal lookup hits. Neither proves use of the file.
         On a reset request before virtual mode, red rows show caller VA, data length, phase,
@@ -4770,7 +4829,7 @@ jobs:
         fb oem display-auto-refresh
         info=$(fb oem m8-info 2>&1) || { echo "$info"; exit 1; }
         echo "$info"
-        for flag in "V3.2.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
+        for flag in "V3.3.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
           echo "$info" | grep -Fq "$flag" || exit 1
         done
         sd=$(fb oem m8-sd 2>&1) || { echo "$sd"; exit 1; }
@@ -4807,7 +4866,7 @@ jobs:
           "-s M8 getvar modelid") if [ "$SCENARIO" = wrong ]; then echo "modelid: OTHER"; else echo "(bootloader) modelid: 0P6B11000"; fi ;;
           "-s M8 boot lk2nd.img") touch "$TEST_ROOT/booted" ;;
           "-s NEW getvar product") echo "product: LK2ND_MSM8974" ;;
-          "-s NEW oem m8-info") echo "V3.2.0-dev RAM arena: PASS Framebuffer: PASS Auto refresh: PASS" ;;
+          "-s NEW oem m8-info") echo "V3.3.0-dev RAM arena: PASS Framebuffer: PASS Auto refresh: PASS" ;;
           "-s NEW oem m8-sd") if [ "$SCENARIO" != card ]; then echo "RM1045 layout OK"; fi ;;
           "-s NEW oem display-auto-refresh"|"-s NEW stage M8_UEFI.fd"|"-s NEW oem m8-"*) exit 0 ;;
           *) exit 44 ;;
@@ -4828,9 +4887,9 @@ jobs:
                     assert not r.returncode and 'oem m8-'+cmd+' CONFIRM' in log, (mode,r.returncode,r.stdout,log)
                 print(mode,case or 'normal','OK')
         TEST
-    - name: Upload V3.2.0-dev native prototype
+    - name: Upload V3.3.0-dev native prototype
       uses: actions/upload-artifact@v4
       with:
-        name: HTC-M8-UEFI-V3.2.0-dev
+        name: HTC-M8-UEFI-V3.3.0-dev
         path: output/
         if-no-files-found: error
