@@ -1,4 +1,4 @@
-name: HTC M8 UEFI V3.6.0-dev
+name: HTC M8 UEFI V3.7.0-dev
 'on':
   workflow_dispatch: {}
   push:
@@ -238,7 +238,7 @@ jobs:
           EFI_GUID Guid = {0x35201062,0x7e8f,0x459e,{0x9d,0xca,0x32,0xc6,0x2c,0x08,0xfa,0x27}};
           volatile UINT16 *Fb = (volatile UINT16 *)(UINTN)M8_FB;
           for (I = 0; I < M8_WIDTH * M8_HEIGHT; ++I) Fb[I] = 0;
-          Paint (0, "M8 V3.6 RT PROBE", 0x360, 0xffff);
+          Paint (0, "M8 V3.7 RT PROBE", 0x370, 0xffff);
           Paint (1, "NO WINDOWS / ID MAP", 0, 0xffff);
           for (Try = 0; Try < 3; ++Try) {
             Bytes = sizeof (Storage);
@@ -281,7 +281,7 @@ jobs:
           BASE_NAME = M8Probe
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa27
           MODULE_TYPE = UEFI_APPLICATION
-          VERSION_STRING = 3.6.0
+          VERSION_STRING = 3.7.0
           ENTRY_POINT = UefiMain
         [Sources]
           Probe.c
@@ -523,7 +523,7 @@ jobs:
           R->GetVariable=Read250;R->GetNextVariableName=Next250;R->SetVariable=Set250;R->QueryVariableInfo=Info250;
           R->GetNextHighMonotonicCount=High270;R->ResetSystem=Reset270;
           R->UpdateCapsule=Update270;R->QueryCapsuleCapabilities=Query270;
-          St->FirmwareVendor=Vendor270;St->FirmwareRevision=0x00030600U;
+          St->FirmwareVendor=Vendor270;St->FirmwareRevision=0x00030700U;
           St->Hdr.CRC32=0;
           S=gBS->CalculateCrc32(St,St->Hdr.HeaderSize,&Crc);
           if(EFI_ERROR(S))goto Restore;
@@ -545,7 +545,7 @@ jobs:
           BASE_NAME = M8Clock
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa25
           MODULE_TYPE = DXE_RUNTIME_DRIVER
-          VERSION_STRING = 3.6.0
+          VERSION_STRING = 3.7.0
           ENTRY_POINT = M8ClockEntry
         [Sources]
           Clock.c
@@ -701,6 +701,24 @@ jobs:
         STATIC VOID Draw151(UINTN LineNo,CONST CHAR8 *Label,UINT32 V);
         /* Valid for the RM1045 BCD only. LK records each BCD sector's 1-based
          * file index, so a fragmented file has the same RAM view through all APIs. */
+        /* Only observe successful reads. Targets are never used as addresses or IO requests. */
+        STATIC UINT32 Target370[4],Hit370[4];
+        STATIC VOID Track370(CONST UINT32 *Map,UINT32 Span){
+          UINTN I;
+          for(I=0;I<4;I++){
+            Target370[I]=Map[I];
+            Hit370[I]=Map[I]&&Map[I]<Span&&!(Map[I]&31)?0:0xffffffffU;
+          }
+        }
+        STATIC VOID Observe370(UINT32 Rel,CONST UINT8 *B){
+          UINTN I;
+          if(Rel&31)return;
+          for(I=0;I<4;I++){
+            if(Hit370[I]||Target370[I]!=Rel)continue;
+            if(I==2)Hit370[I]=(B[0]=='r'&&B[1]=='e'&&B[2]=='g'&&B[3]=='f')?1:2;
+            else Hit370[I]=(B[0]=='M'&&B[1]=='Z')?1:2;
+          }
+        }
         STATIC UINT32 BcdMap360[48],BcdHits360,FirstRel360,LastRel360,MftRel360,MftHits360;
         STATIC BOOLEAN Ready360;
         STATIC EFI_STATUS Prepare360(UINT8 *Hive,UINT32 Offset,UINT32 *Tags,UINT8 *Marks,UINT8 *Cache,UINT32 Span){
@@ -749,13 +767,14 @@ jobs:
           if(Rel==MftRel360)Field15(20,"MFT START HITS",++MftHits360,TRUE);
           if(Total<=64||!(Total&63))Field15(19,"P2 LAST REL",Rel,TRUE);
         }
-        STATIC VOID Sector15(UINTN Abs){
+        STATIC VOID Sector15(UINTN Abs,CONST UINT8 *Data){
           UINT32 *Tags=(UINT32 *)0x14600000;
           UINT8 *Marks=(UINT8 *)0x14611000;
           UINTN L,I;
           if(!Active15)return;
           if(Abs>=First200 && Abs<End200){
             Reads200++;Record360(Abs-First200,Reads200);
+            if(Ready360)Observe370(Abs-First200,Data);
             if(Reads200<=64 || !(Reads200&63))Draw151(8,"MAINOS SECTORS",Reads200);
           }
           LastLba15=Abs;Blocks15++;
@@ -1046,6 +1065,11 @@ jobs:
           {
             EFI_STATUS Status;
             Draw151(4,"DXE EXIT KEY",Key);
+            if(Ready360&&Reads200){
+              Field15(19,"P2 LAST REL",LastRel360,TRUE);
+              Field15(6,"BLOCK SECTORS",Blocks15,TRUE);
+              Field15(7,"LAST ABS LBA",LastLba15,TRUE);
+            }
             Status=Saved8.ExitBootServices(H,Key);
             return Status;
           }
@@ -1059,9 +1083,15 @@ jobs:
               Draw151(1,"RT BAD MASK",AuditReady270 && Key==AuditKey270 ? AuditMask270 : 0xffffffffU);
               Draw151(5,"GOP FB BASE",(UINT32)mMode.FrameBufferBase);
               Draw151(8,"MAINOS SECTORS",Reads200);
-              if(Ready360&&Reads200)Draw151(7,"P2 LAST REL",LastRel360);
+              if(Ready360){
+                Draw151(2,"WINLOAD HEADER",Hit370[0]);
+                Draw151(3,"KERNEL HEADER",Hit370[1]);
+                Draw151(4,"SYSTEM HEADER",Hit370[2]);
+                Draw151(5,"HAL HEADER",Hit370[3]);
+                Draw151(7,"P2 LAST REL",Reads200?LastRel360:0xffffffffU);
+              }
             }
-            Draw151(0,Result==EFI_SUCCESS?"V3.6 EBS OK":"EBS FAILED",Result);
+            Draw151(0,Result==EFI_SUCCESS?"V3.7 EBS OK":"EBS FAILED",Result);
             return Result;
           }
         }
@@ -1262,7 +1292,7 @@ jobs:
             L+=Start170;
             while(N){
               if(!Sector14((UINT32)L,B))return EFI_DEVICE_ERROR;
-              Sector15((UINTN)L);B=(UINT8 *)B+512;N-=512;L++;
+              Sector15((UINTN)L,B);B=(UINT8 *)B+512;N-=512;L++;
             }
             return EFI_SUCCESS;
           }
@@ -1272,14 +1302,14 @@ jobs:
                 if(Use210)return EFI_DEVICE_ERROR;
                 break;
               }
-              View310((UINT32)L,B);Sector15((UINTN)L);B=(UINT8 *)B+512;N-=512;L++;
+              View310((UINT32)L,B);Sector15((UINTN)L,B);B=(UINT8 *)B+512;N-=512;L++;
             }
             if(!N)return EFI_SUCCESS;
           }
           if(P->Media==&Whole && N){
             if(Use210)return EFI_DEVICE_ERROR;
             if(L==0){
-              CopyMem(B,(VOID *)0x14200200,512);Sector15(0);B=(UINT8 *)B+512;N-=512;L++;
+              CopyMem(B,(VOID *)0x14200200,512);Sector15(0,B);B=(UINT8 *)B+512;N-=512;L++;
               if(!N)return EFI_SUCCESS;
             }
             if(L<M[6]||L-M[6]>=M[9]){Miss++;Field15(11,"BLOCK MISSES",Miss,Miss==1);LastMiss=(UINTN)L;return EFI_DEVICE_ERROR;}
@@ -1288,8 +1318,8 @@ jobs:
           while(N){
             I=((UINT32)L*2654435761U)>>18;
             while(Tags[I]&&Tags[I]!=L+1)I=(I+1)&16383;
-            if(!Tags[I]){if(Sector14((UINT32)L+M[6],B)){View310((UINT32)L+M[6],B);Sector15((UINTN)L+M[6]);B=(UINT8 *)B+512;N-=512;L++;continue;}Miss++;Field15(11,"BLOCK MISSES",Miss,Miss==1);LastMiss=(UINTN)L;Line("MISS LBA",(UINTN)L);return EFI_DEVICE_ERROR;}
-            CopyMem(B,(VOID *)(0x14700000+512*I),512);View310((UINT32)L+M[6],B);Sector15((UINTN)L+M[6]);
+            if(!Tags[I]){if(Sector14((UINT32)L+M[6],B)){View310((UINT32)L+M[6],B);Sector15((UINTN)L+M[6],B);B=(UINT8 *)B+512;N-=512;L++;continue;}Miss++;Field15(11,"BLOCK MISSES",Miss,Miss==1);LastMiss=(UINTN)L;Line("MISS LBA",(UINTN)L);return EFI_DEVICE_ERROR;}
+            CopyMem(B,(VOID *)(0x14700000+512*I),512);View310((UINT32)L+M[6],B);Sector15((UINTN)L+M[6],B);
             B=(UINT8 *)B+512;N-=512;L++;
           }
           return EFI_SUCCESS;
@@ -1845,10 +1875,17 @@ jobs:
           WriteUnaligned32((UINT32 *)(B+268),(UINT32)A+704);
           B[73]=Sum230(B+64,sizeof T64);
           B[137]=Sum230(B+128,sizeof T128);
+          /* MSM8974 GICv2. GICD starts at MADT+120, version is byte 20. */
+          B[416+120+20]=2;
           B[425]=Sum230(B+416,sizeof T416);
           B[585]=Sum230(B+576,sizeof T576);
           B[713]=Sum230(B+704,sizeof T704);
           B[8]=Sum230(B,20);B[32]=Sum230(B,36);
+          if(Sum230(B,20)||Sum230(B,36)||Sum230(B+64,sizeof T64)||
+             Sum230(B+128,sizeof T128)||Sum230(B+416,sizeof T416)||
+             Sum230(B+576,sizeof T576)||Sum230(B+704,sizeof T704)){
+            gBS->FreePages(A,1);return EFI_CRC_ERROR;
+          }
           S=gBS->InstallConfigurationTable(&Guid,B);
           if(EFI_ERROR(S))gBS->FreePages(A,1);
           return S;
@@ -1879,8 +1916,8 @@ jobs:
           UINTN I,N=4,Z=0;
           CHAR16 *Exit=NULL;
           UINT32 Sig=0;
-          Line("HTC M8 V3.6.0",M[0]);
-          if(M[0]!=0x4d385560||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
+          Line("HTC M8 V3.7.0",M[0]);
+          if(M[0]!=0x4d385570||M[1]<256||M[1]>0x1ff000||M[3]<4096||M[3]>0x1ff000||!M[5])return EFI_INVALID_PARAMETER;
           if(!M[6]||M[6]>=M[7]||M[9]>M[7]-M[6]||M[5]>M[9]||M[10]>0x1ff000)return EFI_VOLUME_CORRUPTED;
           for(I=0;I<(M[10]?3U:2U);I++){
             UINT32 Sum=~0U;UINTN J,K;
@@ -1976,7 +2013,7 @@ jobs:
           Band(6,0x07ff);Opens=Miss=BcdReads=0;Base13=(UINTN)L->ImageBase;Size13=(UINTN)L->ImageSize;LastPath[0]=0;Missing=Miss=0;Row=760;Hook8();
           for(I=740*1080;I<1920*1080;I++)mFb[I]=0;
           Reads14=0;Keys14=0;Active15=TRUE;
-          Field15(0,Ready360?"V3.6 WIN PLAN":M[15]==8?"V3.6 FAT AUTO":M[15]==12?"V3.6 FAT VIEW":M[15]==6?"V3.6 UP RESUME":M[15]==4?"V3.6 UP TEST":M[14]==2?"V3.6 WIN EFI":M[14]?"V3.6 BOOTMGFW":"V3.6 BOOTARM",Base13,TRUE);
+          Field15(0,Ready360?"V3.7 WIN PLAN":M[15]==8?"V3.7 FAT AUTO":M[15]==12?"V3.7 FAT VIEW":M[15]==6?"V3.7 UP RESUME":M[15]==4?"V3.7 UP TEST":M[14]==2?"V3.7 WIN EFI":M[14]?"V3.7 BOOTMGFW":"V3.7 BOOTARM",Base13,TRUE);
           Field15(4,"SD LIVE",Live14,TRUE);Field15(5,"SD LIVE READS",0,TRUE);
           Field15(6,"BLOCK SECTORS",0,TRUE);Field15(7,"LAST ABS LBA",0,TRUE);
           Field15(8,"SD ERROR",Error14,TRUE);Field15(9,"BCD FILE READS",0,TRUE);
@@ -1990,6 +2027,7 @@ jobs:
           }
           Field15(20,M[13]?"UTC READY":"NO HOST TIME",M[13],TRUE);
           if(Ready360){
+            Track370((CONST UINT32 *)0x14200080,End200-First200);
             Field15(11,"RAM BCD SECTORS",0,TRUE);Field15(12,"BCD VIEW VERIFIED",48,TRUE);
             Field15(18,"P2 FIRST REL",0xffffffffU,TRUE);Field15(19,"P2 LAST REL",0xffffffffU,TRUE);
             Field15(20,"MFT START HITS",0,TRUE);
@@ -2065,7 +2103,7 @@ jobs:
           BASE_NAME = M8Gop
           FILE_GUID = 35201062-7e8f-459e-9dca-32c62c08fa03
           MODULE_TYPE = DXE_DRIVER
-          VERSION_STRING = 3.6.0
+          VERSION_STRING = 3.7.0
           ENTRY_POINT = M8GopEntry
         [Sources]
           Gop.c
@@ -2274,7 +2312,7 @@ jobs:
         [Defines]
           PLATFORM_NAME = HTC_M8_UEFI
           PLATFORM_GUID = 35201062-7e8f-459e-9dca-32c62c08fa04
-          PLATFORM_VERSION = 3.6.0
+          PLATFORM_VERSION = 3.7.0
           DSC_SPECIFICATION = 0x00010005
           OUTPUT_DIRECTORY = Build/M8
           SUPPORTED_ARCHITECTURES = ARM
@@ -4059,7 +4097,7 @@ jobs:
       shell: bash
       run: |
         cat > m8_handoff.c <<'M8_SOURCE_EOF'
-        /* HTC M8 V3.6.0-dev: only a RAM handoff; nothing is written to storage. */
+        /* HTC M8 V3.7.0-dev: only a RAM handoff; nothing is written to storage. */
         #define M8_RAM_START 0x14000000U
         #define M8_RAM_END   0x18000000U
         #define M8_FD_BYTES  0x00200000U
@@ -4342,7 +4380,7 @@ jobs:
             bio_close(sddev);
             if(err){fastboot_fail(err);return 0;}
             meta[12]=m8_sd_base;m8_print_register("SDHC handoff",meta[12]);
-            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385560;
+            meta[1]=len;meta[2]=m8_crc32(dst,len);meta[0]=0x4d385570;
             arch_clean_invalidate_cache_range(0x14200000,0xf00000);
             m8_print_register("BOOTMGFW CRC32",meta[11]);
             if(meta[10])fastboot_info(meta[10]==len&&!memcmp(dst,(void *)0x14f00000,len)?"EFI files identical":"EFI files differ");
@@ -4366,7 +4404,7 @@ jobs:
         static void cmd_oem_m8_info(const char *arg, void *data, unsigned sz)
         {
             struct fbcon_config *fb = fbcon_display();
-            fastboot_info("HTC M8 UEFI V3.6.0-dev / RAM-only");
+            fastboot_info("HTC M8 UEFI V3.7.0-dev / RAM-only");
             fastboot_info("ARM32 EDK2 SEC -> DXE -> GOP prototype");
             fastboot_info("DXE RAM: 0x14000000..0x33ffffff");
             fastboot_info("Firmware: M8_UEFI.fd, 2097152 bytes");
@@ -4393,6 +4431,7 @@ jobs:
             if(n<946684800U||n>4102444799U)return 0;
             *out=n;return 1;
         }
+        static unsigned targets370[4];
         static unsigned select_ms,blt240,probe270;
         static void cmd_oem_m8_start(const char *arg, void *data, unsigned sz)
         {
@@ -4414,7 +4453,7 @@ jobs:
                 start > 0xffffffffU - sz ||
                 (start < M8_RAM_END && start + sz > M8_RAM_START) ||
                 !m8_identity_range(start, start + sz)) {
-                fastboot_fail("Stage the exact V3.6.0-dev FD first"); return;
+                fastboot_fail("Stage the exact V3.7.0-dev FD first"); return;
             }
             if (memcmp((const unsigned char *)data, "\xfe\x03\x00\xea" "M8UEFI10", 12) ||
                 memcmp((const unsigned char *)data + 0x1028, "_FVH", 4) ||
@@ -4427,7 +4466,8 @@ jobs:
             ((unsigned *)0x14200000)[15]=blt240;
             fastboot_info(probe270?"Starting M8 runtime probe (no Windows)":alt260?"Starting Windows/Boot/EFI/BOOTMGFW.EFI":select_ms?"Starting bootmgfw.efi":"Starting BOOTARM.EFI");
             ((unsigned *)0x14200000)[13]=utc;
-            arch_clean_invalidate_cache_range(0x14200000,64);
+            memcpy((void *)0x14200080,targets370,sizeof targets370);
+            arch_clean_invalidate_cache_range(0x14200000,144);
             m8_print_register("Host UTC epoch",utc);
             memcpy((void *)M8_RAM_START, data, sz);
             arch_clean_invalidate_cache_range(M8_RAM_START, sz);
@@ -4484,6 +4524,29 @@ jobs:
         static void cmd_m8auto(const char *arg,void *data,unsigned sz){
             blt240=8;cmd_oem_m8_start(arg,data,sz);blt240=0;
         }
+        static void cmd_m8os(const char *arg,void *data,unsigned sz){
+            unsigned i,j,slots[4]={0};
+            if(!arg)goto invalid;
+            while(*arg==' ')arg++;
+            for(i=0;i<4;i++){
+                for(j=0;j<6;j++){
+                    char c=*arg++;
+                    if(c>='0'&&c<='9')slots[i]=slots[i]*16+(c-'0');
+                    else if(c>='a'&&c<='f')slots[i]=slots[i]*16+10+(c-'a');
+                    else goto invalid;
+                }
+                if(slots[i]==0xffffffU)continue;
+                if(!slots[i]||slots[i]>=0x521000U||(slots[i]&31))goto invalid;
+                for(j=0;j<i;j++)if(slots[i]==slots[j])goto invalid;
+            }
+            if(*arg!=' ')goto invalid;
+            memcpy(targets370,slots,sizeof slots);
+            cmd_m8win(arg+1,data,sz);
+            memset(targets370,0,sizeof targets370);
+            return;
+        invalid:
+            fastboot_fail("Invalid MainOS map");
+        }
         static void cmd_m8view(const char *arg,void *data,unsigned sz){
             blt240=12;cmd_oem_m8_start(arg,data,sz);blt240=0;
         }
@@ -4512,12 +4575,12 @@ jobs:
         s=s.replace('#include <app.h>','#include <app.h>\n#include <smem.h>',1)
         marker='{"boot", cmd_boot},'
         assert marker in s
-        s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-probe",cmd_m8probe},{"oem m8-win",cmd_m8win},{"oem m8-auto",cmd_m8auto},{"oem m8-view",cmd_m8view},{"oem m8-next",cmd_m8next},{"oem m8-up",cmd_m8up},{"oem m8-resume",cmd_m8resume},{"oem m8-efi",cmd_m8efi},{"oem m8-blt", cmd_m8blt},{"oem m8-ms", cmd_m8_ms},{"oem m8-start", cmd_oem_m8_start},',1)
+        s=s.replace(marker,marker+'\n{"oem m8-sd", cmd_m8sd},\n{"oem m8-info", cmd_oem_m8_info},\n{"oem m8-probe",cmd_m8probe},{"oem m8-os",cmd_m8os},{"oem m8-win",cmd_m8win},{"oem m8-auto",cmd_m8auto},{"oem m8-view",cmd_m8view},{"oem m8-next",cmd_m8next},{"oem m8-up",cmd_m8up},{"oem m8-resume",cmd_m8resume},{"oem m8-efi",cmd_m8efi},{"oem m8-blt", cmd_m8blt},{"oem m8-ms", cmd_m8_ms},{"oem m8-start", cmd_oem_m8_start},',1)
         s=s.replace('strcmp(arg, " CONFIRM") != 0','(strcmp(arg, "CONFIRM") != 0 && strcmp(arg, " CONFIRM") != 0)')
-        s=s.replace('Version: V0.2.2','Version: V3.6.0-dev')
+        s=s.replace('Version: V0.2.2','Version: V3.7.0-dev')
         p.write_text(s)
         M8PY
-    - name: Compile LK2nd V3.6.0-dev
+    - name: Compile LK2nd V3.7.0-dev
       shell: bash
       run: |
         cd lk2nd
@@ -5026,6 +5089,99 @@ jobs:
                 print('BCD report unavailable:',exc,file=sys.stderr)
                 raise SystemExit(1)
         BCD350
+        cat > output/os370.py <<'OS370'
+        """Read-only RM1045 header map. Stdout is reserved for one fastboot argument."""
+        import hashlib
+        import sys
+        from pathlib import Path
+        from catalog import records, u
+        from prepare200 import OS, Q, N
+
+        FILES = ('boot/winload.efi', 'ntoskrnl.exe', 'config/system', 'hal.dll')
+        UNKNOWN = 0xffffff
+
+        def require(ok, why):
+            if not ok:
+                raise ValueError(why)
+
+        def paths(a):
+            for index, record in a.items():
+                parts = []
+                i = index
+                while i != 5 and i in a and len(parts) < 64:
+                    parts.append(a[i][1])
+                    i = a[i][0]
+                if i == 5:
+                    yield '/'.join(reversed(parts)).lower(), record
+
+        def locate(read, last=None):
+            b = read(0, 512)
+            require(b[3:11] == b'NTFS    ' and b[510:] == b'\x55\xaa'
+                    and u(b,11,2) == 512 and b[13] == 32 and b[64] == 246
+                    and u(b,40,8) == N-1, 'NTFS geometry')
+            start = u(b,48,8)*16384
+            m = records(read(start,1024)).get(0)
+            require(m and m[1] == '$MFT' and m[3] and m[3][0][0] == start
+                    and 0 < m[2] <= 64*1024*1024 and not m[2]%1024, 'MFT layout')
+            buf = bytearray()
+            for off, size in m[3]:
+                require(size and 0 < off < N*512 and off+size <= N*512, 'MFT run')
+                buf.extend(read(off, min(size, m[2]-len(buf))))
+                if len(buf) == m[2]:
+                    break
+            require(len(buf) == m[2], 'MFT coverage')
+            hits = [[] for _ in FILES]
+            for name, (_, _, length, runs, inline) in paths(records(buf)):
+                if not runs or inline is not None or length < 512:
+                    continue
+                if last is not None and any(o <= last*512 < o+n for o,n in runs):
+                    print('P2 candidate',hex(last),name,file=sys.stderr)
+                if not name.startswith('windows/system32/'):
+                    continue
+                leaf = name[len('windows/system32/'):]
+                if leaf not in FILES:
+                    continue
+                idx = FILES.index(leaf)
+                off, size = runs[0]
+                if size and 0 < off and off+size <= N*512:
+                    sig = b'regf' if idx == 2 else b'MZ'
+                    if read(off,512).startswith(sig):
+                        hits[idx].append(off//512)
+            result = [v[0] if len(v)==1 else UNKNOWN for v in hits]
+            return [v if result.count(v)==1 else UNKNOWN for v in result]
+
+        def scan(folder, last=None):
+            for name, base in [('M8-V2-SD.img', Q*512), ('MainOS.img', 0)]:
+                src = folder/name
+                if not src.is_file():
+                    continue
+                with src.open('rb') as f:
+                    require(f.seek(0,2) == base+N*512, 'image size')
+                    f.seek(base)
+                    digest = hashlib.sha256()
+                    for block in iter(lambda: f.read(4<<20), b''):
+                        digest.update(block)
+                    require(digest.hexdigest() == OS, 'MainOS SHA-256')
+                    def read(off,n):
+                        require(0 <= off and 0 < n <= N*512-off, 'NTFS bounds')
+                        f.seek(base+off)
+                        data = f.read(n)
+                        require(len(data) == n, 'short image')
+                        return data
+                    return locate(read,last)
+            raise ValueError('no MainOS image')
+
+        if __name__ == '__main__':
+            try:
+                last = int(sys.argv[1],16) if len(sys.argv)==2 else None
+                slots = scan(Path.home()/'Downloads'/'M8-Lumia-v2',last)
+                print('P2 targets',*(f'{p}={v:06x}' for p,v in zip(FILES,slots)),file=sys.stderr)
+                require(any(v != UNKNOWN for v in slots),'no unambiguous headers')
+                print(''.join(f'{v:06x}' for v in slots))
+            except (OSError,ValueError,IndexError) as exc:
+                print('P2 tracing unavailable -',exc,file=sys.stderr)
+                sys.exit(1)
+        OS370
         cat > output/prepare200.py <<'SRC170'
         """RM1045 offline test disk. No device access."""
         from pathlib import Path
@@ -5095,7 +5251,7 @@ jobs:
             build(Path.home()/'Downloads'/'M8-Lumia-v2')
         SRC170
         cat > output/README.txt <<'M8EOF'
-        HTC One M8 UEFI • V3.6.0-dev
+        HTC One M8 UEFI • V3.7.0-dev
         Experimental / ARM32 / m8_ul 0P6B11000
         Hardware validation pending. Full Windows boot has not been demonstrated.
 
@@ -5113,7 +5269,14 @@ jobs:
           bash m8.sh lumia-blt   EFI/BOOT/BOOTARM.EFI with BLT only
           bash m8.sh bcd         offline BCD report only, no phone required
           bash m8.sh prepare     offline local disk image, no physical disk write
-        For the V3.5 pre-exit reset, run winload from FASTBOOT USB without pressing keys.
+        V3.6 reached EBS OK on the test phone. Use winload again with the same card.
+        For optional header tracing keep the original M8-V2-SD.img or MainOS.img.
+        os370.py checks the entire MainOS hash and resolves four NTFS file offsets.
+        At EBS, WINLOAD, KERNEL, SYSTEM and HAL HEADER show the first-sector check.
+        1 = observed with expected signature, 0 = unseen, 2 = signature mismatch,
+        FFFFFFFF = no reliable target. A read may be prefetch, not execution.
+        Use python3 os370.py 15E55A to map an observed P2 LAST REL offline.
+        ACPI now declares GICv2. Table checksums are checked before installation.
         Python 3 verifies the local RM1045 hive, manager, sequence and default object.
         Keep M8-V2-SD.img or EFIESP.img.partial in ~/Downloads/M8-Lumia-v2.
         WIN PLAN starts BOOTARM without a synthetic key or FAT marker. It selects
@@ -5121,7 +5284,7 @@ jobs:
         the original CRC, old GUID, cached sectors and both block views before launch.
         BCD VIEW VERIFIED 30 (hex) counts the 48 sectors checked per view. RAM BCD
         SECTORS counts later block reads. P2 FIRST/LAST REL are MainOS-relative LBAs
-        (FFFFFFFF if none, last sampled every 64 after the first 64). MFT START HITS
+        (FFFFFFFF if none, refreshed at exit). MFT START HITS
         counts reads of the first MFT sector. None of these prove kernel execution.
         For an already prepared card, skip prepare. Do not flash either firmware file.
         The legacy ms mode expects EFI/Microsoft/Boot/bootmgfw.efi, absent on this donor.
@@ -5146,7 +5309,7 @@ jobs:
         The latest query follows VAR GET MISSES. No variable contents are displayed.
         The Boot folder must exist. Directory overflow uses a following sector or
         a free cluster linked in the read-only RAM view only. On FAT VIEW INIT failure photograph FAT STEP and FAT REL LBA.
-        V3.6 checks SDCC2 before reading uncached directory sectors.
+        V3.7 checks SDCC2 before reading uncached directory sectors.
         FAT RAW READS counts overlay hits outside the internal FAT lookup.
         FAT FS READS counts internal lookup hits. Neither proves use of the file.
         On a reset request before virtual mode, red rows show caller VA, data length, phase,
@@ -5206,6 +5369,13 @@ jobs:
         shasum -a 256 -c SHA256SUMS.txt
         if [ "$1" = winload ]; then
           offset=$(python3 bcd350.py --plan)
+          if targets=$(python3 os370.py); then
+            case "$targets" in *[!0-9a-f]*) exit 1 ;; esac
+            [ "${#targets}" = 24 ] || exit 1
+            mode=m8-os
+          else
+            echo "Continuing without optional MainOS tracing"
+          fi
           case "$offset" in ""|*[!0-9]*) echo "Invalid BCD plan"; exit 1 ;; esac
           echo "RAM bootsequence: mobilestartup.efi -> default winload.efi (BCD offset $offset)"
         elif [ "$1" = lumia-view ]; then
@@ -5236,7 +5406,7 @@ jobs:
         fb oem display-auto-refresh
         info=$(fb oem m8-info 2>&1) || { echo "$info"; exit 1; }
         echo "$info"
-        for flag in "V3.6.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
+        for flag in "V3.7.0-dev" "RAM arena: PASS" "Framebuffer: PASS" "Auto refresh: PASS"; do
           echo "$info" | grep -Fq "$flag" || exit 1
         done
         sd=$(fb oem m8-sd 2>&1) || { echo "$sd"; exit 1; }
@@ -5246,12 +5416,16 @@ jobs:
         fi
         fb stage M8_UEFI.fd
         if [ "$1" = winload ]; then
-          fb oem "$mode" "$offset" CONFIRM "$(date -u +%s)"
+          if [ "$mode" = m8-os ]; then
+            fb oem "$mode" "$targets" "$offset" CONFIRM "$(date -u +%s)"
+          else
+            fb oem "$mode" "$offset" CONFIRM "$(date -u +%s)"
+          fi
         else
           fb oem "$mode" CONFIRM "$(date -u +%s)"
         fi
         RUN160
-        (cd output && sha256sum lk2nd.img M8_UEFI.fd m8.sh prepare200.py bcd350.py > SHA256SUMS.txt)
+        (cd output && sha256sum lk2nd.img M8_UEFI.fd m8.sh prepare200.py bcd350.py catalog.py os370.py > SHA256SUMS.txt)
     - name: Check the packaged pair and test the launcher without a device
       shell: bash
       run: |
@@ -5269,7 +5443,7 @@ jobs:
         assert len(fd)==2097152 and zlib.crc32(fd)==int(Path('fd_crc.txt').read_text(),16)
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)
-            for name,script in [('python3','[ "$2" = --plan ] && echo 4324 || exit 1'),('sleep','exit 0'),('shasum','exit 0'),('fastboot','''echo "$*" >>"$TEST_ROOT/log"
+            for name,script in [('python3','if [ "$1" = os370.py ]; then [ "$SCENARIO" = mapped ] && echo 000020000040000060ffffff || exit 1; else [ "$2" = --plan ] && echo 4324 || exit 1; fi'),('sleep','exit 0'),('shasum','exit 0'),('fastboot','''echo "$*" >>"$TEST_ROOT/log"
         case "$*" in
           devices) if [ -e "$TEST_ROOT/booted" ]; then echo NEW fastboot; else echo M8 fastboot; fi
             if [ "$SCENARIO" = many ]; then echo EXTRA fastboot; fi ;;
@@ -5277,30 +5451,30 @@ jobs:
           "-s M8 getvar modelid") if [ "$SCENARIO" = wrong ]; then echo "modelid: OTHER"; else echo "(bootloader) modelid: 0P6B11000"; fi ;;
           "-s M8 boot lk2nd.img") touch "$TEST_ROOT/booted" ;;
           "-s NEW getvar product") echo "product: LK2ND_MSM8974" ;;
-          "-s NEW oem m8-info") echo "V3.6.0-dev RAM arena: PASS Framebuffer: PASS Auto refresh: PASS" ;;
+          "-s NEW oem m8-info") echo "V3.7.0-dev RAM arena: PASS Framebuffer: PASS Auto refresh: PASS" ;;
           "-s NEW oem m8-sd") if [ "$SCENARIO" != card ]; then echo "RM1045 layout OK"; fi ;;
           "-s NEW oem display-auto-refresh"|"-s NEW stage M8_UEFI.fd"|"-s NEW oem m8-"*) exit 0 ;;
           *) exit 44 ;;
         esac''')]:
                 (p/name).write_text('#!/bin/bash\n'+script)
                 (p/name).chmod(0o755)
-            for mode,cmd,case in [('probe','probe',''),('probe','','card'),('probe','','many'),('probe','','wrong'),('efi','efi',''),('resume','resume',''),('resume','','card'),('lumia','start',''),('winload','win 4324',''),('winload','','card'),('lumia-auto','auto',''),('lumia-auto','','card'),('lumia-view','view',''),('lumia-view','','card'),('lumia-next','next',''),('lumia-next','','card'),('lumia-up','up',''),('lumia-up','','card'),('lumia-blt','blt',''),('efi','','many'),('efi','','wrong'),('efi','','card')]:
+            for mode,cmd,case in [('probe','probe',''),('probe','','card'),('probe','','many'),('probe','','wrong'),('efi','efi',''),('resume','resume',''),('resume','','card'),('lumia','start',''),('winload','win 4324',''),('winload','os 000020000040000060ffffff 4324','mapped'),('winload','','card'),('lumia-auto','auto',''),('lumia-auto','','card'),('lumia-view','view',''),('lumia-view','','card'),('lumia-next','next',''),('lumia-next','','card'),('lumia-up','up',''),('lumia-up','','card'),('lumia-blt','blt',''),('efi','','many'),('efi','','wrong'),('efi','','card')]:
                 for f in (p/'booted',p/'log'):
                     if f.exists(): f.unlink()
                 env=dict(os.environ,PATH=tmp+':'+os.environ['PATH'],SCENARIO=case,TEST_ROOT=tmp)
                 r=subprocess.run(['bash','m8.sh',mode],env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
                 log=(p/'log').read_text()
                 assert 'flash' not in log and 'erase' not in log
-                if case:
+                if case and case!='mapped':
                     assert r.returncode and 'stage' not in log and 'CONFIRM' not in log, (case,r.stdout,log)
                     if case!='card': assert 'boot lk2nd.img' not in log
                 else:
                     assert not r.returncode and 'oem m8-'+cmd+' CONFIRM' in log, (mode,r.returncode,r.stdout,log)
                 print(mode,case or 'normal','OK')
         TEST
-    - name: Upload V3.6.0-dev native prototype
+    - name: Upload V3.7.0-dev native prototype
       uses: actions/upload-artifact@v4
       with:
-        name: HTC-M8-UEFI-V3.6.0-dev
+        name: HTC-M8-UEFI-V3.7.0-dev
         path: output/
         if-no-files-found: error
