@@ -8,7 +8,8 @@
 
 | 版本 | 功能 | 問題、處理與驗證 | 介面與觀察點 |
 |---|---|---|---|
-| [V3.6.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/d96cebf800b32e081f4073e82c6796965f3fe520) | 新增 winload，只在 RAM 將一次性啟動項目改為既有預設載入器。 | 核對 48 個 BCD 磁區的兩種讀取方式。重設原因及 Windows 啟動待實測。 | 選單不變，新增 WIN PLAN、FAT AUTO、MainOS 相對磁區與 MFT 計數。 |
+| [V3.7.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/3332c5a4de406a1d7dfadbf77520f03a0231149b) | 透過 NTFS 主檔案表定位四個 Windows 檔頭，在唯讀區塊介面記錄讀取。 | ACPI 標示 GICv2 並核對各表校驗和。若缺少對應映像，保留原啟動流程。待實測。 | 選單不變，退出時顯示四個 HEADER，並更新最後磁區。 |
+| [V3.6.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/d96cebf800b32e081f4073e82c6796965f3fe520) | 新增 winload，只在 RAM 將一次性啟動項目改為既有預設載入器。 | 核對 48 個 BCD 磁區的兩種讀取方式。實機出現 EBS OK，MainOS 讀取 A1F1，SD ERROR 為零。仍未確認核心啟動。 | 選單不變，新增 WIN PLAN、FAT AUTO、MainOS 相對磁區與 MFT 計數。 |
 | [V3.5.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/08246d357ba3154855c2ab254aa1cc5d870d3e8b) | 支援讀取及列舉 SetupMode 和 SecureBoot，新增離線 BCD 報告。 | 修正所有變數一律回報找不到的問題。實機兩次查詢成功、六次找不到，仍從 15567C3A 要求冷重設。 | 保留選單，分開顯示成功、查無變數與緩衝區不足次數。 |
 | [V3.4.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/ef6681465b34007528c1e55c00cd07e594965baf) | 模擬標記支援 RAM 寫入，同步 FAT 資料、目錄和叢集鏈。 | 修正 lumia-view 誤將模擬檔案當作實體唯讀檔案的問題。實機已成功開檔，仍在退出前要求冷重設。 | 保留選單，重設時顯示最近七次變數讀取。 |
 | [V3.3.0](https://github.com/AsungLee/HTC-M8-UEFi/commit/deaa8996ce6818bedc638cfa4fda5a1378b2fcf0) | 支援目錄跨磁區及 RAM 叢集延伸。 | 修正同一磁區不足四格時過早回報 8000000B。實機目錄建立成功，開檔回傳 80000008。 | 新增 SPILL ABS LBA 和 RAM FAT CLUSTER。 |
