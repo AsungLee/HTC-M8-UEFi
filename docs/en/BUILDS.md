@@ -29,6 +29,7 @@ Runs for the same version appear newest first. A dash means there is no ZIP chec
 
 | Version | Commit | Run ID | Result | Original ZIP SHA-256 |
 |---|---|---:|---|---|
+| V3.8.0-dev | [590e9340](https://github.com/AsungLee/HTC-M8-UEFi/commit/590e9340447a3a3e8afd0dfa9dfec09a7f0e3925) | 53243809505 | Success | <details><summary>Show hash</summary><code>79d24243d49ab312c621403560160ab1a8416d7a1a01d4b60430ba069af622b2</code></details> |
 | V3.7.0-dev | [3332c5a4](https://github.com/AsungLee/HTC-M8-UEFi/commit/3332c5a4de406a1d7dfadbf77520f03a0231149b) | 53241825478 | Success | <details><summary>Show hash</summary><code>70ef1f9990aabd5000907a930f0b717740bac90b516cc0b5a3f8d931edc938ee</code></details> |
 | V3.6.0-dev | [d96cebf8](https://github.com/AsungLee/HTC-M8-UEFi/commit/d96cebf800b32e081f4073e82c6796965f3fe520) | 53168443089 | Success | <details><summary>Show hash</summary><code>89b24b21460d640af78bea84baa214c033bd1bdf4f6cd77e2d695105321fbfef</code></details> |
 | V3.5.0-dev | [08246d35](https://github.com/AsungLee/HTC-M8-UEFi/commit/08246d357ba3154855c2ab254aa1cc5d870d3e8b) | 53167150415 | Success | <details><summary>Show hash</summary><code>b738f042198c44797beec73209e0cf93d05fff779b653fecc8c1dc5a3a8e373f</code></details> |

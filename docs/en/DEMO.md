@@ -4,7 +4,7 @@
 
 ![Illustration of the M8 display at the UEFI handoff](../assets/m8.svg)
 
-The illustration combines readings observed on the M8. The guide below distinguishes expected V3.0 output from earlier tests on the phone.
+The illustration combines readings observed on the M8. The guide below distinguishes expected V3.8 output from earlier tests on the phone.
 
 ## Start with the independent test
 
@@ -22,9 +22,20 @@ After the card passes preflight, `bash m8.sh probe` starts M8Probe from the firm
 
 If the last line says `ENTER`, capture it and the preceding values. The last display update alone cannot identify where execution stopped. Restart manually.
 
-### V3.7 Windows header reads
+### V3.8 runtime signals after exit
 
-V3.6 reached EBS on the phone with 41,457 MainOS sector reads, including possible repeats. Keep the same card, enter FASTBOOT USB, release both volume keys and run `bash m8.sh winload`. V3.7 reports four header reads at exit and declares GICv2 in ACPI. Kernel execution remains unconfirmed.
+V3.7 showed 1 for all four headers, 41,457 MainOS sector reads, zero SD errors and EBS OK on the phone. Keep the card, enter FASTBOOT USB, release both volume keys and run `bash m8.sh handoff`. It requests a runtime framebuffer mapping to trace the address transition. For a control run, use `bash m8.sh winload` on a separate boot. Header reads alone cannot prove kernel execution.
+
+Photograph the entire screen with all four rows. RT FB MAP 1 means the final memory map covers the full framebuffer as runtime MMIO. Zero means no matching descriptor. FFFFFFFF means no matching map key. An EFI error reports a failed registration. Boot continues if registration fails.
+
+| handoff markers | Left | Center | Right |
+|---|---|---|---|
+| First | Blue on SetVirtualAddressMap entry | Yellow on acceptance | Green just before success |
+| Second | White on exit notification | Yellow on physical time call | Magenta on physical variable call |
+| Third | Red on physical reset request | Cyan on virtual address notification | Green on framebuffer pointer conversion, red on failure |
+| Fourth | Green on virtual time call | Magenta on virtual variable call | Red on virtual reset request |
+
+Gray means no visible signal. An inaccessible or repainted display can hide progress. Even a converted pointer cannot confirm Windows startup.
 
 Keep M8-V2-SD.img or the original EFIESP.img.partial in ~/Downloads/M8-Lumia-v2. This mode requires Python 3 and a matching local BCD. Save the terminal error if validation fails. The script checks the manager, sequence, default, paths and device fields. It sends the position of the one-time identifier and available header sector numbers to the phone. After verifying the original CRC, identifier and 48 sectors, the firmware changes that identifier in RAM to the default loader ID. BOOTARM remains the entry point. No key or first-boot marker is simulated.
 
@@ -101,17 +112,17 @@ At this point the loader has selected a file and is ready to transfer control. W
 
 | Field | What it tells you |
 |---|---|
-| `V3.7 WIN EFI` | UEFI loaded the new image, checked its device path, and is ready to start it. |
-| `V3.7 BOOTARM` | The loader selected the original path. BLT-only mode uses the same label. |
+| `V3.8 WIN EFI` | UEFI loaded the new image, checked its device path, and is ready to start it. |
+| `V3.8 BOOTARM` | The loader selected the original path. BLT-only mode uses the same label. |
 | `SD ERROR` | Zero means the loader has recorded no card read errors so far. For a nonzero value, photograph the error code and `LAST ABS LBA`. |
 | `BCD FILE READS` and `BCD SECTORS` | The boot application can read sectors directly. The file counter can stay at zero even after reads from the BCD sectors. |
 | `MAINOS SECTORS` | This counts sectors read from the second partition, including repeated reads. A nonzero value confirms access to MainOS. Kernel execution still needs separate evidence. |
 | `RW LOOKUP` or `CREATE LOOKUP` | Latest lookup on a write or create request. Zero means found and 8000000E means missing. A new memory map can overwrite this row. Writes remain blocked. |
 | `RESET BEFORE EXIT` or `RESET AFTER EXIT` | A reset request arrived before or after the exit event. The value is the type. The next row is the caller-supplied status, which may be zero. Photograph the screen and restart manually. |
-| `V3.7 EBS OK` | Previously `EBS RETURN OK`. Boot services exited. Firmware diagnostics may stop updating here. |
+| `V3.8 EBS OK` | Previously `EBS RETURN OK`. Boot services exited. Firmware diagnostics may stop updating here. |
 | `RT BAD MASK` | Zero means the 14 service entry points and four data pointers passed the runtime range check. `FFFFFFFF` means no matching map. Record any other values. |
 
-### 3. Check the two rows of small color markers
+### 3. Two marker rows in other modes
 
 Look above the diagnostics for short blocks of color. The full-width background bars serve a different purpose. If two boots show the same counters, compare these markers.
 
@@ -138,7 +149,7 @@ One M8 showed `MAINOS SECTORS 0000A1C0`, `SD ERROR 00000000`, and `EBS RETURN OK
 | `Windows Boot EFI directory missing`, wrong file size, or CRC mismatch | The new path cannot use that file. Verify the source, then try the original path with `lumia` for comparison. |
 | `0xc0000225` | Windows Boot Manager reported a BCD problem in an earlier test. Check the complete store and the disk and partition identifiers. A `regf` header alone cannot establish that the store is valid. |
 | Red band with `DATA ABORT` | Record `FAULT PC`, `DFSR`, `DFAR`, and the last service. V2.1 hit this during exit. V2.2 corrected the affected path. |
-| Screen stays at `V3.7 EBS OK` | Capture `RT BAD MASK` and both marker rows. Compare with the `probe` result. Both V2.6 paths had the same last display. |
+| Screen stays at `V3.8 EBS OK` | Capture `RT BAD MASK` and all marker rows. Compare with the `probe` result. Both V2.6 paths had the same last display. |
 | Short red mark below the left edge of the two rows | Firmware may have received a reset request. Restart manually. Hardware reset is unavailable and the marker is suppressed after virtual transition. |
 
 When reporting a result, include the version, command, final terminal output, and a full-screen photo. Redact serial numbers, IMEIs, and personal file paths before posting publicly.

@@ -10,7 +10,7 @@ This procedure runs experimental firmware in RAM. If you already have a working 
 ## 1. Check the phone and the test package
 
 1. On the Mac, have Bash, `shasum`, and `fastboot` from Android SDK Platform-Tools ready. Creating a card image also requires Python 3.
-2. Open the [M8 build workflow](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml). Choose the successful **HTC M8 UEFI V3.7.0-dev** [run 53241825478](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53241825478) for commit `3332c5a4`. Download the ZIP under **Artifacts** and extract it into Downloads. If the artifact expires, a maintainer can use **Run workflow** on a branch at that revision. Keep all files from the same build together.
+2. Open the [M8 build workflow](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml). Choose the successful **HTC M8 UEFI V3.8.0-dev** [run 53243809505](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53243809505) for commit `590e9340`. Download the ZIP under **Artifacts** and extract it into Downloads. If the artifact expires, a maintainer can use **Run workflow** on a branch at that revision. Keep all files from the same build together.
 3. With the phone powered off, insert the card. Select **FASTBOOT** from the HTC boot menu and connect the phone to the Mac by USB. Check that the phone displays **FASTBOOT USB**.
 4. Run `fastboot devices` first. If it lists multiple devices, disconnect the others before checking the product and model.
 
@@ -25,14 +25,14 @@ Only the Android M8 with `product` set to `m8_ul` and `modelid` set to `0P6B1100
 ## 2. Check the UEFI handoff
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V3.7.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.8.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh probe
 ```
 
 The launcher verifies both firmware files and all five scripts, checks the phone model, and starts the loader in RAM. The USB device disconnects and reconnects once. After the script recognizes the second stage, it checks memory, the display, the card, and the BCD store. It then sends the matching FD and passes the Mac’s current UTC time to initialize the clock.
 
-When `M8 V3.7 RT PROBE` appears, the firmware is running its built-in control app. It checks the memory map, exits boot services, reads the clock, calls `SetVirtualAddressMap` with matching virtual and physical addresses, reads the clock again, and queries a missing variable. This run does not launch Windows.
+When `M8 V3.8 RT PROBE` appears, the firmware is running its built-in control app. It checks the memory map, exits boot services, reads the clock, calls `SetVirtualAddressMap` with matching virtual and physical addresses, reads the clock again, and queries a missing variable. This run does not launch Windows.
 
 - At `PROBE PASS`, photograph the screen and restart manually in HTC **FASTBOOT USB**. Run the Windows test below in the same directory.
 - At `PROBE STOP` or an `ENTER` line that stays on screen, photograph the full display and check the [troubleshooting guide](DEMO.md). Keep the card unchanged.
@@ -45,9 +45,20 @@ The `efi` mode loads `\Windows\Boot\EFI\BOOTMGFW.EFI` from the ESP. UEFI uses `L
 
 When the terminal says USB will disconnect, use the [on-screen guide](DEMO.md) to follow the handoff. Leave the cable in place and do not run `fastboot stage` again.
 
-### V3.7 Windows header reads
+### V3.8 runtime signals after exit
 
-V3.6 reached EBS on the phone with 41,457 MainOS sector reads, including possible repeats. Keep the same card, enter FASTBOOT USB, release both volume keys and run `bash m8.sh winload`. V3.7 reports four header reads at exit and declares GICv2 in ACPI. Kernel execution remains unconfirmed.
+V3.7 showed 1 for all four headers, 41,457 MainOS sector reads, zero SD errors and EBS OK on the phone. Keep the card, enter FASTBOOT USB, release both volume keys and run `bash m8.sh handoff`. It requests a runtime framebuffer mapping to trace the address transition. For a control run, use `bash m8.sh winload` on a separate boot. Header reads alone cannot prove kernel execution.
+
+Photograph the entire screen with all four rows. RT FB MAP 1 means the final memory map covers the full framebuffer as runtime MMIO. Zero means no matching descriptor. FFFFFFFF means no matching map key. An EFI error reports a failed registration. Boot continues if registration fails.
+
+| handoff markers | Left | Center | Right |
+|---|---|---|---|
+| First | Blue on SetVirtualAddressMap entry | Yellow on acceptance | Green just before success |
+| Second | White on exit notification | Yellow on physical time call | Magenta on physical variable call |
+| Third | Red on physical reset request | Cyan on virtual address notification | Green on framebuffer pointer conversion, red on failure |
+| Fourth | Green on virtual time call | Magenta on virtual variable call | Red on virtual reset request |
+
+Gray means no visible signal. An inaccessible or repainted display can hide progress. Even a converted pointer cannot confirm Windows startup.
 
 Keep M8-V2-SD.img or the original EFIESP.img.partial in ~/Downloads/M8-Lumia-v2. This mode requires Python 3 and a matching local BCD. Save the terminal error if validation fails. The script checks the manager, sequence, default, paths and device fields. It sends the position of the one-time identifier and available header sector numbers to the phone. After verifying the original CRC, identifier and 48 sectors, the firmware changes that identifier in RAM to the default loader ID. BOOTARM remains the entry point. No key or first-boot marker is simulated.
 
@@ -111,7 +122,7 @@ Place both images in `~/Downloads/M8-Lumia-v2/` with the exact filenames below. 
 | `MainOS.img` | 2,753,560,576 | `cf87529ecf9f9db106a5da9fc0a37ac645f00b2486e54a33bbc1455abde00de7` |
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V3.7.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.8.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh prepare
 ```

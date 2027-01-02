@@ -10,7 +10,7 @@
 ## 1　確認機型與測試包
 
 1. 在 Mac 上準備 Bash、`shasum` 和 Android SDK Platform-Tools 的 `fastboot`。製作映像另需 Python 3。
-2. 到 [M8 建置頁](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml)，開啟成功的 **HTC M8 UEFI V3.7.0-dev**，選擇提交 `3332c5a4`（[執行編號 53241825478](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53241825478)）的成品，在 Artifacts 下載並解壓縮。若成品已到期，維護者可在相同版本的分支使用 **Run workflow** 重新建置。請勿混用不同建置的檔案。
+2. 到 [M8 建置頁](https://github.com/AsungLee/HTC-M8-UEFi/actions/workflows/m8-uefi-v100.yml)，開啟成功的 **HTC M8 UEFI V3.8.0-dev**，選擇提交 `590e9340`（[執行編號 53243809505](https://github.com/AsungLee/HTC-M8-UEFi/actions/runs/53243809505)）的成品，在 Artifacts 下載並解壓縮。若成品已到期，維護者可在相同版本的分支使用 **Run workflow** 重新建置。請勿混用不同建置的檔案。
 3. 關機後插入測試卡。從 HTC 開機選單選擇 **FASTBOOT**，以 USB 連到 Mac。螢幕應顯示 **FASTBOOT USB**。只接一台測試機。
 4. 在終端機確認裝置。若第一行列出多台裝置，先拔掉其他裝置。
 
@@ -25,14 +25,14 @@ fastboot getvar modelid
 ## 2　先檢查 UEFI 交接
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V3.7.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.8.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh probe
 ```
 
 `m8.sh` 會校驗兩個韌體檔和五個腳本，確認機型，在 RAM 啟動載入器。USB 會重新列舉一次。腳本辨識到第二階段後，再檢查記憶體、顯示、卡片和 BCD，並傳送配對的 FD。使用電腦當下的 UTC 時間初始化時鐘。
 
-畫面顯示 `M8 V3.7 RT PROBE` 時，執行的是韌體內建程式。它會檢查記憶體表、退出開機服務、讀取時間、使用相同實體與虛擬位址呼叫 `SetVirtualAddressMap`，再次讀取時間並查詢一個不存在的變數。這一輪不執行卡上的 Windows 程式。
+畫面顯示 `M8 V3.8 RT PROBE` 時，執行的是韌體內建程式。它會檢查記憶體表、退出開機服務、讀取時間、使用相同實體與虛擬位址呼叫 `SetVirtualAddressMap`，再次讀取時間並查詢一個不存在的變數。這一輪不執行卡上的 Windows 程式。
 
 - 若出現 `PROBE PASS`，拍下畫面，手動重新啟動並回到 HTC **FASTBOOT USB**。在同一目錄執行下方的 Windows 測試。
 - 若出現 `PROBE STOP`，或停在某行 `ENTER`，先拍下完整畫面和數值，對照[故障說明](DEMO.md)。請勿重寫卡片。
@@ -45,9 +45,20 @@ bash m8.sh efi
 
 看到 USB 即將斷線的訊息後，請看[手機畫面判讀](DEMO.md)。此時不必重插 USB，也不要再執行 `fastboot stage`。
 
-### V3.7 Windows 檔頭讀取紀錄
+### V3.8 退出開機服務後的訊號
 
-V3.6 實機通過 EBS，MainOS 累計讀取 41,457 個磁區，包含可能重複的讀取。沿用原卡，回到 FASTBOOT USB，放開音量鍵，執行 `bash m8.sh winload`。V3.7 會在退出時顯示四個檔頭的讀取結果，並在 ACPI 明確標示 GICv2。尚未證實核心開始執行。
+V3.7 實機四個 HEADER 均為 1，MainOS 共讀取 41,457 個磁區，SD ERROR 為零，最後顯示 EBS OK。沿用原卡，回到 FASTBOOT USB，放開音量鍵，執行 `bash m8.sh handoff`。這次額外請求在 UEFI 執行階段保留畫面記憶體對應，方便追蹤位址轉換。若要對照，可在另一次開機使用 `bash m8.sh winload`。兩者都不能單靠讀檔結果判定核心已啟動。
+
+拍下整個螢幕，保留頂端四排色塊。RT FB MAP 顯示 1 表示最終記憶體表含完整的執行階段顯示區，0 表示未觀察到，FFFFFFFF 表示無法核對記憶體表金鑰。其他 EFI 錯誤碼代表登記失敗。登記失敗仍會嘗試啟動。
+
+| handoff 色塊 | 左 | 中 | 右 |
+|---|---|---|---|
+| 第一排 | 藍色，進入 SetVirtualAddressMap | 黃色，接受切換 | 綠色，即將成功返回 |
+| 第二排 | 白色，收到退出事件 | 黃色，切換前查詢時間 | 洋紅，切換前呼叫變數服務 |
+| 第三排 | 紅色，切換前要求重設 | 青色，收到位址切換通知 | 綠色，顯示位址轉換成功。紅色表示失敗 |
+| 第四排 | 綠色，切換後查詢時間 | 洋紅，切換後呼叫變數服務 | 紅色，切換後要求重設 |
+
+灰色表示尚無可見訊號。對應無效或顯示區已被覆寫都可能看不到色塊。即使位址轉換成功，也不能據此判定 Windows 已完成啟動。
 
 需要 Python 3，並保留 ~/Downloads/M8-Lumia-v2 下的 M8-V2-SD.img 或原始 EFIESP.img.partial。這個模式必須能核對本機 BCD，若失敗，請保留終端機訊息。程式會比對管理員、一次性順序、預設項目、路徑與裝置欄位。它會傳送一次性識別碼的位置，以及可用的檔頭磁區編號。手機核對原始校驗碼、舊識別碼和 48 個磁區後，只在 RAM 將該項目指向原本的預設載入器。保留 BOOTARM 入口，不模擬按鍵，也不建立首次開機標記。
 
@@ -111,7 +122,7 @@ SPILL ABS LBA 表示沿用下一個磁區。RAM FAT CLUSTER 表示只在記憶�
 | `MainOS.img` | 2,753,560,576 | `cf87529ecf9f9db106a5da9fc0a37ac645f00b2486e54a33bbc1455abde00de7` |
 
 ```bash
-cd ~/Downloads/HTC-M8-UEFI-V3.7.0-dev &&
+cd ~/Downloads/HTC-M8-UEFI-V3.8.0-dev &&
 shasum -a 256 -c SHA256SUMS.txt &&
 bash m8.sh prepare
 ```
